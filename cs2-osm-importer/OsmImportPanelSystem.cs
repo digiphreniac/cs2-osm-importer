@@ -123,6 +123,15 @@ namespace cs2_osm_importer
             ("lakes", "OsmImporter.Label.GenerateLakes", "Lakes"),
             ("zoning", "OsmImporter.Label.GenerateZoning", "Zoning"),
             ("zoneFromNeighbours", "OsmImporter.Label.ZoneFromNeighbours", "Zone gaps from neighbours"),
+            ("startingTilesOnly", "OsmImporter.Label.StartingTilesOnly", "Starting tiles only"),
+            ("keepArterials", "OsmImporter.Label.KeepArterials", "Keep arterials outside"),
+            ("unlockAllTiles", "OsmImporter.Label.UnlockAllTiles", "Unlock all tiles"),
+        };
+
+        // Generate options that start off: they change what a map is, so the player opts in.
+        private static readonly HashSet<string> DefaultOffUpgrades = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "zoning", "startingTilesOnly", "keepArterials", "unlockAllTiles",
         };
 
         private string _lastRoadTypeCountsJson = string.Empty;
@@ -643,6 +652,9 @@ namespace cs2_osm_importer
                 GenerateLakes = IsRoadUpgradeSelected("lakes"),
                 GenerateZoning = IsRoadUpgradeSelected("zoning"),
                 ZoneFromNeighbours = IsRoadUpgradeSelected("zoneFromNeighbours"),
+                StartingTilesOnly = IsRoadUpgradeSelected("startingTilesOnly"),
+                KeepArterials = IsRoadUpgradeSelected("keepArterials"),
+                UnlockAllTiles = IsRoadUpgradeSelected("unlockAllTiles"),
             };
             foreach (var roadType in selectedTypes)
             {
@@ -790,6 +802,9 @@ namespace cs2_osm_importer
                 h = h * 31 + (s.DefaultGenerateLakes ? 1 : 0);
                 h = h * 31 + (s.DefaultGenerateZoning ? 1 : 0);
                 h = h * 31 + (s.DefaultZoneFromNeighbours ? 1 : 0);
+                h = h * 31 + (s.DefaultStartingTilesOnly ? 1 : 0);
+                h = h * 31 + (s.DefaultKeepArterials ? 1 : 0);
+                h = h * 31 + (s.DefaultUnlockAllTiles ? 1 : 0);
                 return h;
             }
         }
@@ -886,11 +901,14 @@ namespace cs2_osm_importer
                 _roadUpgradeSelections["lakes"] = settings.DefaultGenerateLakes;
                 _roadUpgradeSelections["zoning"] = settings.DefaultGenerateZoning;
                 _roadUpgradeSelections["zoneFromNeighbours"] = settings.DefaultZoneFromNeighbours;
+                _roadUpgradeSelections["startingTilesOnly"] = settings.DefaultStartingTilesOnly;
+                _roadUpgradeSelections["keepArterials"] = settings.DefaultKeepArterials;
+                _roadUpgradeSelections["unlockAllTiles"] = settings.DefaultUnlockAllTiles;
             }
             else
             {
                 foreach (var upgrade in SupportedRoadUpgrades)
-                    _roadUpgradeSelections[upgrade.Key] = upgrade.Key != "zoning";
+                    _roadUpgradeSelections[upgrade.Key] = !DefaultOffUpgrades.Contains(upgrade.Key);
             }
 
             BumpFieldVersion();

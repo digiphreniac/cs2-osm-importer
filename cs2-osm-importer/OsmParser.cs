@@ -319,6 +319,8 @@ namespace cs2_osm_importer
             ReadZoneAreas(xml, wayElements, buildingWays, nodes, roadNodeIds, document, options);
             buildingWays = null;
             timer.Mark("zoning");
+            finalWays = ClipToPlayableArea(finalWays, document);
+            timer.Mark("playableArea");
             MarkAislesInsideParkingLots(finalWays, document.ParkingAreas);
             finalWays = PrioritizeWays(finalWays, priorityRoadNames);
             timer.Mark("aislesAndPriority");

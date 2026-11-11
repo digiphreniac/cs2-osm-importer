@@ -97,6 +97,14 @@ namespace cs2_osm_importer
         public bool GenerateZoning { get; set; }
         public bool ZoneFromNeighbours { get; set; } = true;
 
+        // Build only the map's starting tiles, plus the highways and railways (and with KeepArterials the primary roads)
+        // across the whole map that tie them to the map edge (OsmParser.CutToStartArea).
+        public bool StartingTilesOnly { get; set; }
+        public bool KeepArterials { get; set; }
+
+        // A city started on the map unlocks every map tile (kept in the map's zoning file, see ZoneCells).
+        public bool UnlockAllTiles { get; set; }
+
         // Road segments queued per frame within a generation phase. 0 (default) = all in one frame, which avoids
         // CS2 merging new points into nodes from earlier frames (see OsmImportSystem.SegmentsPerFrameLimit).
         // Only lower it to spread a very large import over frames, at the cost of broken chains at batch boundaries.

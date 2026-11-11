@@ -267,6 +267,15 @@ namespace cs2_osm_importer
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
         public bool DefaultZoneFromNeighbours { get; set; } = true;
 
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultStartingTilesOnly { get; set; }
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultKeepArterials { get; set; }
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultUnlockAllTiles { get; set; }
+
         // Reset generate defaults button (rendered inline at the bottom of the generate defaults group)
         [SettingsUIButton]
         [SettingsUIConfirmation]
@@ -363,6 +372,9 @@ namespace cs2_osm_importer
             DefaultGenerateLakes = true;
             DefaultGenerateZoning = false;
             DefaultZoneFromNeighbours = true;
+            DefaultStartingTilesOnly = false;
+            DefaultKeepArterials = false;
+            DefaultUnlockAllTiles = false;
         }
 
         private static string GetDefaultOsmPath()

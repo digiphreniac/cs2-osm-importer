@@ -62,7 +62,16 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   A saved map does not keep zoning, so Generate also writes it to `ModsData/cs2_osm_importer/zoning`, and a new city
   zones itself from the file that matches its roads (the 20 newest files are kept). A map generated again without
   zoning still matches its older file, so delete that file to start the city unzoned. The game grows its own buildings
-  on the zones as demand allows; that needs people able to move in over a road from outside the map.
+  on the zones as demand allows. Map tiles the city has not bought block zoning, so only the starting tiles are zoned,
+  unless the map was generated with **Unlock all tiles** (every city on it then unlocks all tiles and is zoned whole).
+- **The import is cut at the edge of the playable area.** OSM extracts hold whole ways, which run past the 14.3 km square
+  the game builds on. Ways are clipped at its edge: motorways, trunk, primary, secondary and tertiary roads and railways
+  end just past it, where the game makes each an outside connection (on full Seattle: I-5, I-90, SR 520, SR 99 and about
+  60 arterials, and 23 railway lines); other roads and paths end 10 m inside it. Parks and parking lots outside are left
+  out.
+- **Starting tiles only.** With this option Generate builds only the map's starting tiles, and across the whole map the
+  highways (with their ramps) and railways that tie them to the outside connections; with **Keep arterials outside**,
+  primary roads too. Other streets end at the edge of the starting tiles.
 - **Streets that carry a tram get no painted bike lanes.** Cyclists ride in the road's own lanes there: with both on
   a street, trams could not be routed along it. (On full Seattle, trams can run both street tram lines end to end
   in both directions.)

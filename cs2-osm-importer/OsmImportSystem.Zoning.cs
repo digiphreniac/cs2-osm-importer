@@ -52,7 +52,9 @@ namespace cs2_osm_importer
                 {
                     case ZoneStep.NotStarted:
                         _zoneStep = ZoneStep.Done;
-                        if (!(_activeGenerateOptions?.GenerateZoning ?? false) || _document == null || _document.ZoneAreas.Count == 0)
+                        // Also without zoning when the map's cities unlock every tile: the file carries that choice.
+                        if (_activeGenerateOptions == null || _document == null ||
+                            !(_activeGenerateOptions.GenerateZoning || _activeGenerateOptions.UnlockAllTiles))
                             return false;
                         _zoneStep = ZoneStep.Settling;
                         _zoneSettleFrames = 0;
@@ -62,7 +64,8 @@ namespace cs2_osm_importer
                     case ZoneStep.Settling:
                         if (++_zoneSettleFrames < ZoneSettleFrames)
                             return true;
-                        ApplyOsmZoning(_activeGenerateOptions.ZoneFromNeighbours);
+                        ApplyOsmZoning(_activeGenerateOptions.GenerateZoning, _activeGenerateOptions.ZoneFromNeighbours,
+                            _activeGenerateOptions.UnlockAllTiles ? ZoneCells.FlagUnlockAllTiles : 0);
                         _zoneStep = ZoneStep.Done;
                         _postStepSettle = true;
                         return true;
@@ -89,7 +92,7 @@ namespace cs2_osm_importer
             public bool FromNeighbours;
         }
 
-        private void ApplyOsmZoning(bool fromNeighbours)
+        private void ApplyOsmZoning(bool zone, bool fromNeighbours, int flags)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var buildings = new OsmParser.ZoneAreaIndex(_document.ZoneAreas.Where(a => a.IsBuilding));
@@ -185,12 +188,16 @@ namespace cs2_osm_importer
             }
 
             // 3. Write the cells, and keep the columns for the city: a saved map loses its zoning (see ZoneCells).
-            var records = columns.Where(c => c.Kind != null && c.Kind != OsmZoneKind.NoZone)
-                .Select(c => new ZoneColumnRecord { Front = c.Front, Kind = c.Kind.Value, Depth = (byte)c.Depth }).ToList();
+            // Without zoning the file still lists every column (as NoZone, never applied): a city finds its map's file
+            // by them, for the unlock-all-tiles choice.
+            var records = zone
+                ? columns.Where(c => c.Kind != null && c.Kind != OsmZoneKind.NoZone)
+                    .Select(c => new ZoneColumnRecord { Front = c.Front, Kind = c.Kind.Value, Depth = (byte)c.Depth }).ToList()
+                : columns.Select(c => new ZoneColumnRecord { Front = c.Front, Kind = OsmZoneKind.NoZone, Depth = (byte)c.Depth }).ToList();
             var zoneTypes = ZoneCells.ResolveZoneTypes(EntityManager, _prefabSystem);
             var zonedCells = ZoneCells.Apply(EntityManager, blocks, records, zoneTypes, out _, out var blocksTouched);
             string file;
-            try { file = ZoneCells.Save(records); }
+            try { file = ZoneCells.Save(records, flags); }
             catch (Exception ex) { file = "(not saved: " + ex.Message + ")"; }
 
             var known = columns.Count(c => c.Kind != null && !c.FromNeighbours);

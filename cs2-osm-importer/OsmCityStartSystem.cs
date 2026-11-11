@@ -58,7 +58,12 @@ namespace cs2_osm_importer
             if (_framesUntilZoning >= 0 && --_framesUntilZoning <= 0)
             {
                 _framesUntilZoning = -1;
-                ApplySavedZoning();
+                FindSavedZoning();
+            }
+            if (_framesUntilZoningAfterUnlock >= 0 && --_framesUntilZoningAfterUnlock <= 0)
+            {
+                _framesUntilZoningAfterUnlock = -1;
+                ApplyPendingZoning();
             }
             if (_framesUntilRefresh < 0 || --_framesUntilRefresh > 0)
                 return;

@@ -573,6 +573,8 @@ namespace cs2_osm_importer
             {
                 _activeGenerateOptions = _pendingGenerateOptions;
                 _pendingGenerateOptions = null;
+                if (_activeGenerateOptions != null && _activeGenerateOptions.StartingTilesOnly)
+                    ApplyStartArea();
 
                 if (!TryGetRoadPrefab(_activeOptions?.RoadPrefabName ?? string.Empty, out var prefab, out _prefabEntity))
                 {
@@ -1839,6 +1841,7 @@ namespace cs2_osm_importer
             _pendingLoadOptions = null;
             _pendingGenerateOptions = null;
             _activeGenerateOptions = null;
+            RestoreLoadedDocument();
         }
 
         private void SetStatus(string message)

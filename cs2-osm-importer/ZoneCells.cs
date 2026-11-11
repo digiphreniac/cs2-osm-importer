@@ -35,7 +35,9 @@ namespace cs2_osm_importer
     internal static class ZoneCells
     {
         private const uint FileMagic = 0x4E5A534F; // "OSZN"
-        private const int FileVersion = 1;
+        private const int FileVersion = 2;
+        // File flags.
+        public const int FlagUnlockAllTiles = 1;
         private const int KeptFiles = 20;
         // A column is found again at the block cell within this distance of its saved front position.
         private const float MatchMeters = 1f;
@@ -192,7 +194,7 @@ namespace cs2_osm_importer
             return counts;
         }
 
-        public static string Save(List<ZoneColumnRecord> columns)
+        public static string Save(List<ZoneColumnRecord> columns, int flags)
         {
             Directory.CreateDirectory(Folder);
             var path = Path.Combine(Folder, $"zoning-{DateTime.Now:yyyyMMdd-HHmmss}.bin");
@@ -200,6 +202,7 @@ namespace cs2_osm_importer
             {
                 w.Write(FileMagic);
                 w.Write(FileVersion);
+                w.Write(flags);
                 w.Write(columns.Count);
                 foreach (var c in columns)
                 {
@@ -223,11 +226,17 @@ namespace cs2_osm_importer
                 ? Directory.GetFiles(Folder, "zoning-*.bin").OrderByDescending(f => File.GetLastWriteTimeUtc(f)).ToList()
                 : new List<string>();
 
-        public static List<ZoneColumnRecord> Load(string path)
+        public static List<ZoneColumnRecord> Load(string path, out int flags)
         {
+            flags = 0;
             using var r = new BinaryReader(File.OpenRead(path));
-            if (r.ReadUInt32() != FileMagic || r.ReadInt32() != FileVersion)
+            if (r.ReadUInt32() != FileMagic)
                 return null;
+            var version = r.ReadInt32();
+            if (version < 1 || version > FileVersion)
+                return null;
+            if (version >= 2)
+                flags = r.ReadInt32();
             var count = r.ReadInt32();
             var list = new List<ZoneColumnRecord>(count);
             for (var i = 0; i < count; i++)
