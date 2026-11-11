@@ -131,7 +131,7 @@ namespace cs2_osm_importer
         // Generate options that start off: they change what a map is, so the player opts in.
         private static readonly HashSet<string> DefaultOffUpgrades = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "zoning", "startingTilesOnly", "keepArterials", "unlockAllTiles",
+            "zoning", "startingTilesOnly", "keepArterials",
         };
 
         private string _lastRoadTypeCountsJson = string.Empty;

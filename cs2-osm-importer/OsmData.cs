@@ -103,7 +103,7 @@ namespace cs2_osm_importer
         public bool KeepArterials { get; set; }
 
         // A city started on the map unlocks every map tile (kept in the map's zoning file, see ZoneCells).
-        public bool UnlockAllTiles { get; set; }
+        public bool UnlockAllTiles { get; set; } = true;
 
         // Road segments queued per frame within a generation phase. 0 (default) = all in one frame, which avoids
         // CS2 merging new points into nodes from earlier frames (see OsmImportSystem.SegmentsPerFrameLimit).

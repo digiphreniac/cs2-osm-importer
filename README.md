@@ -63,7 +63,8 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   zones itself from the file that matches its roads (the 20 newest files are kept). A map generated again without
   zoning still matches its older file, so delete that file to start the city unzoned. The game grows its own buildings
   on the zones as demand allows. Map tiles the city has not bought block zoning, so only the starting tiles are zoned,
-  unless the map was generated with **Unlock all tiles** (every city on it then unlocks all tiles and is zoned whole).
+  unless the map was generated with **Unlock all tiles** (on by default: every city on the map then unlocks all tiles and
+  is zoned whole; untick it to buy tiles as usual).
 - **The import is cut at the edge of the playable area.** OSM extracts hold whole ways, which run past the 14.3 km square
   the game builds on. Ways are clipped at its edge: motorways, trunk, primary, secondary and tertiary roads and railways
   end just past it, where the game makes each an outside connection (on full Seattle: I-5, I-90, SR 520, SR 99 and about

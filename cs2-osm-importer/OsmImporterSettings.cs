@@ -274,7 +274,7 @@ namespace cs2_osm_importer
         public bool DefaultKeepArterials { get; set; }
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
-        public bool DefaultUnlockAllTiles { get; set; }
+        public bool DefaultUnlockAllTiles { get; set; } = true;
 
         // Reset generate defaults button (rendered inline at the bottom of the generate defaults group)
         [SettingsUIButton]
@@ -374,7 +374,7 @@ namespace cs2_osm_importer
             DefaultZoneFromNeighbours = true;
             DefaultStartingTilesOnly = false;
             DefaultKeepArterials = false;
-            DefaultUnlockAllTiles = false;
+            DefaultUnlockAllTiles = true;
         }
 
         private static string GetDefaultOsmPath()
