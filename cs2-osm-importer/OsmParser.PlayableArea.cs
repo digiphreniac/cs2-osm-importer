@@ -7,24 +7,33 @@ using Unity.Mathematics;
 namespace cs2_osm_importer
 {
     /// <summary>
-    /// CS2 builds on a 14,336 m square (±7168 m around the map centre), and the game marks every network node at or
-    /// beyond its edge as an outside connection (Game.Tools.GenerateNodesSystem: a node outside the terrain bounds gets
-    /// Game.Net.OutsideConnection, and the road's prefab adds the outside connection marker to it). OSM extracts hold
+    /// CS2 builds on a 14,336 m square around the map centre, and the game marks every network node at or beyond its
+    /// edge as an outside connection (Game.Tools.GenerateNodesSystem: a node outside the terrain bounds, shrunk 0.1 m,
+    /// gets Game.Net.OutsideConnection, and the road's prefab adds the outside connection marker to it). The bounds are
+    /// not centred: TerrainUtils.GetBounds runs from -7168 m to (resolution - 1) / scale - 7168 = 7164.5 m in x and z,
+    /// because the 4096-pixel heightmap's last pixel sits 3.5 m short of the far side. OSM extracts hold
     /// whole ways, so imported roads, paths and park walkways ran on past the edge (up to 5 km on full Seattle) and every
     /// node out there became an outside connection, mid-road and on park paths alike.
     ///
     /// Ways are clipped at the edge instead. Main roads (motorway to tertiary) and railways end just past it, so each
     /// becomes one outside connection where it leaves the map, as on the game's own maps; everything else ends just
-    /// inside, a dead end at the edge. Parks and parking lots beyond the edge are left out.
+    /// inside, a dead end at the edge. Parks and parking lots beyond the edge are left out, and parking lots that cross it
+    /// are cut back inside, since their aisles are paths built from the outline.
     /// </summary>
     internal static partial class OsmParser
     {
         internal const float PlayableHalfSizeMeters = 7168f;
         // Main roads and railways end this far past the edge (one node outside the terrain: the outside connection)...
         private const float OutsideConnectionMeters = 2f;
-        // ... other ways this far inside it. The game counts a node as outside from about 1 m inside the 7168 m line
-        // (an alley ending at 7167 m became an outside connection), so the margin is wider than that.
+        // ... other ways this far inside it.
         private const float EdgeInsetMeters = 10f;
+        // A way is clipped when any point comes this close to the edge (closer than that may already count as outside).
+        private const float EdgeTriggerMeters = 2f;
+        // Parking lots cut back inside the edge smaller than this are left out.
+        private const float MinTrimmedLotSquareMeters = 50f;
+        // The game's terrain bounds in x and z (see above): a node outside them is an outside connection.
+        private const float TerrainMinMeters = -PlayableHalfSizeMeters;
+        private const float TerrainMaxMeters = PlayableHalfSizeMeters - 3.5f;
         // A main road keeps no other point this close to the edge than its end: a second point 3 m before the end made a
         // second outside connection beside the first.
         private const float EdgeClearMeters = 10f;
@@ -45,16 +54,19 @@ namespace cs2_osm_importer
             return copy;
         }
 
-        private static bool InsideSquare(float2 p, float half) => math.abs(p.x) <= half && math.abs(p.y) <= half;
+        /// <summary>Inside the terrain bounds grown by <paramref name="grow"/> metres (shrunk when negative).</summary>
+        private static bool InsideTerrain(float2 p, float grow) =>
+            p.x >= TerrainMinMeters - grow && p.y >= TerrainMinMeters - grow && p.x <= TerrainMaxMeters + grow && p.y <= TerrainMaxMeters + grow;
 
-        /// <summary>The part of segment a-b inside the square (Liang-Barsky), as parameters along it; false if none.</summary>
-        private static bool ClipSegment(float2 a, float2 b, float half, out float t0, out float t1)
+        /// <summary>The part of segment a-b inside the terrain bounds grown by <paramref name="grow"/> (Liang-Barsky), as parameters along it; false if none.</summary>
+        private static bool ClipSegment(float2 a, float2 b, float grow, out float t0, out float t1)
         {
             t0 = 0f;
             t1 = 1f;
             var d = b - a;
+            float lo = TerrainMinMeters - grow, hi = TerrainMaxMeters + grow;
             float[] p = { -d.x, d.x, -d.y, d.y };
-            float[] q = { a.x + half, half - a.x, a.y + half, half - a.y };
+            float[] q = { a.x - lo, hi - a.x, a.y - lo, hi - a.y };
             for (var i = 0; i < 4; i++)
             {
                 if (math.abs(p[i]) < 1e-9f)
@@ -80,13 +92,13 @@ namespace cs2_osm_importer
             int clipped = 0, dropped = 0, connections = 0, pieces = 0;
             foreach (var way in ways)
             {
-                if (way.Points.All(p => InsideSquare(p.xz, PlayableHalfSizeMeters)))
+                if (way.Points.All(p => InsideTerrain(p.xz, -EdgeTriggerMeters)))
                 {
                     result.Add(way);
                     continue;
                 }
                 var main = OutsideConnectionTypes.Contains(way.Highway ?? string.Empty);
-                var half = main ? PlayableHalfSizeMeters + OutsideConnectionMeters : PlayableHalfSizeMeters - EdgeInsetMeters;
+                var grow = main ? OutsideConnectionMeters : -EdgeInsetMeters;
                 var aligned = way.TerrainHeights.Count == way.Points.Count;
                 var nodesAligned = way.NodeIds.Count == way.Points.Count;
 
@@ -97,7 +109,7 @@ namespace cs2_osm_importer
                 {
                     var a = way.Points[i - 1];
                     var b = way.Points[i];
-                    if (!ClipSegment(a.xz, b.xz, half, out var t0, out var t1))
+                    if (!ClipSegment(a.xz, b.xz, grow, out var t0, out var t1))
                     {
                         run = null;
                         continue;
@@ -131,7 +143,7 @@ namespace cs2_osm_importer
                             r.RemoveAt(i);
                     if (main)
                         for (var i = r.Count - 2; i >= 1; i--)
-                            if (!InsideSquare(r[i].P.xz, PlayableHalfSizeMeters - EdgeClearMeters))
+                            if (!InsideTerrain(r[i].P.xz, -EdgeClearMeters))
                                 r.RemoveAt(i);
                     if (r.Count < 2 || Enumerable.Range(1, r.Count - 1).Sum(i => math.distance(r[i].P.xz, r[i - 1].P.xz)) < 1f)
                         continue;
@@ -167,7 +179,7 @@ namespace cs2_osm_importer
                     result.Add(piece);
                     pieces++;
                     if (main)
-                        connections += new[] { r[0].P.xz, r[r.Count - 1].P.xz }.Count(p => !InsideSquare(p, PlayableHalfSizeMeters));
+                        connections += new[] { r[0].P.xz, r[r.Count - 1].P.xz }.Count(p => !InsideTerrain(p, 0f));
                     first = false;
                 }
                 if (first)
@@ -177,18 +189,61 @@ namespace cs2_osm_importer
                 }
                 // Features left beyond the edge go.
                 foreach (var list in new[] { way.Crosswalks, way.JunctionCrossings, way.StopSigns, way.TrafficLights })
-                    list.RemoveAll(f => !InsideSquare(f.Position.xz, PlayableHalfSizeMeters));
-                way.TurnRestrictions.RemoveAll(t => !InsideSquare(t.ViaPosition.xz, PlayableHalfSizeMeters));
-                way.TramStretches.RemoveAll(s => !InsideSquare(s.A, PlayableHalfSizeMeters) || !InsideSquare(s.B, PlayableHalfSizeMeters));
+                    list.RemoveAll(f => !InsideTerrain(f.Position.xz, 0f));
+                way.TurnRestrictions.RemoveAll(t => !InsideTerrain(t.ViaPosition.xz, 0f));
+                way.TramStretches.RemoveAll(s => !InsideTerrain(s.A, 0f) || !InsideTerrain(s.B, 0f));
             }
 
-            var parks = document.Parks.RemoveAll(a => !InsideSquare(ParkingGeometry.Centroid(a.Ring), PlayableHalfSizeMeters));
-            var lots = document.ParkingAreas.RemoveAll(a => !InsideSquare(ParkingGeometry.Centroid(a.Ring), PlayableHalfSizeMeters));
-            if (clipped > 0 || parks > 0 || lots > 0)
+            var parks = document.Parks.RemoveAll(a => !InsideTerrain(ParkingGeometry.Centroid(a.Ring), 0f));
+            var lots = document.ParkingAreas.RemoveAll(a => !InsideTerrain(ParkingGeometry.Centroid(a.Ring), 0f));
+            // A lot's aisles are paths planned inside its outline, so a lot reaching the edge is cut back inside it.
+            var trimmed = 0;
+            lots += document.ParkingAreas.RemoveAll(a =>
+            {
+                if (a.Ring.All(p => InsideTerrain(p, -EdgeTriggerMeters)))
+                    return false;
+                trimmed++;
+                var ring = ClipRingToTerrain(a.Ring, -EdgeInsetMeters);
+                a.Ring.Clear();
+                a.Ring.AddRange(ring);
+                return ring.Count < 3 || math.abs(ParkingGeometry.SignedArea(ring)) < MinTrimmedLotSquareMeters;
+            });
+            if (clipped > 0 || parks > 0 || lots > 0 || trimmed > 0)
                 Mod.log.Info($"Playable area: {clipped} ways ran past the {2 * PlayableHalfSizeMeters / 1000f:F1} km square and were clipped at its edge " +
                              $"({pieces} pieces kept, {dropped} ways entirely outside dropped; {connections} main road and railway ends left just past the edge " +
-                             $"as outside connections); {parks} parks and {lots} parking lots outside left out.");
+                             $"as outside connections); {parks} parks and {lots} parking lots outside left out; {trimmed} parking lots cut back at the edge.");
             return result;
+        }
+
+        /// <summary>The ring cut to the terrain bounds grown by <paramref name="grow"/> (Sutherland-Hodgman); keeps its winding.</summary>
+        private static List<float2> ClipRingToTerrain(List<float2> ring, float grow)
+        {
+            float lo = TerrainMinMeters - grow, hi = TerrainMaxMeters + grow;
+            var output = new List<float2>(ring);
+            for (var side = 0; side < 4 && output.Count > 0; side++)
+            {
+                var axis = side / 2;
+                var keepAbove = side % 2 == 0;
+                var limit = keepAbove ? lo : hi;
+                bool In(float2 p) => keepAbove ? p[axis] >= limit : p[axis] <= limit;
+                var input = output;
+                output = new List<float2>(input.Count + 2);
+                for (var i = 0; i < input.Count; i++)
+                {
+                    var cur = input[i];
+                    var prev = input[(i + input.Count - 1) % input.Count];
+                    if (In(cur) != In(prev))
+                        output.Add(math.lerp(prev, cur, (limit - prev[axis]) / (cur[axis] - prev[axis])));
+                    if (In(cur))
+                        output.Add(cur);
+                }
+            }
+            for (var i = output.Count - 1; i > 0; i--)
+                if (math.distancesq(output[i], output[i - 1]) < 0.0001f)
+                    output.RemoveAt(i);
+            if (output.Count > 1 && math.distancesq(output[0], output[output.Count - 1]) < 0.0001f)
+                output.RemoveAt(output.Count - 1);
+            return output;
         }
     }
 }

@@ -69,7 +69,7 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   the game builds on. Ways are clipped at its edge: motorways, trunk, primary, secondary and tertiary roads and railways
   end just past it, where the game makes each an outside connection (on full Seattle: I-5, I-90, SR 520, SR 99 and about
   60 arterials, and 23 railway lines); other roads and paths end 10 m inside it. Parks and parking lots outside are left
-  out.
+  out, and parking lots that cross the edge are cut back 10 m inside it.
 - **Starting tiles only.** With this option Generate builds only the map's starting tiles, and across the whole map the
   highways (with their ramps) and railways that tie them to the outside connections; with **Keep arterials outside**,
   primary roads too. Other streets end at the edge of the starting tiles.
