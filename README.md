@@ -65,6 +65,18 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   on the zones as demand allows. Map tiles the city has not bought block zoning, so only the starting tiles are zoned,
   unless the map was generated with **Unlock all tiles** (on by default: every city on the map then unlocks all tiles and
   is zoned whole; untick it to buy tiles as usual).
+- **Only some public services get a building.** With **Service buildings** ticked (off by default), Generate places
+  OSM schools, colleges and universities, hospitals and clinics, cemeteries, fire and police stations, prisons, town
+  halls and post offices as the largest vanilla service building of their kind that fits, front on a street. Each
+  group has its own tick box. A building fits when it stays inside the service's grounds (school grounds, a campus) or
+  covers the service's own building without covering the buildings next to it, and stands on no street. Inside the
+  grounds, the campus's own driveways, footpaths, parking lots and the importer's garages and park buildings under it
+  are removed; streets, cycleways and railways never are. The vanilla buildings are large next to city blocks (the
+  smallest school is 48 x 64 m, the hospital 184 x 80 m), so in dense areas many do not fit and are left out with a
+  log line: on full Seattle 97 of 330 services are placed, and a hospital campus often gets a clinic. CS2 has no
+  library, kindergarten or courthouse building, so those are not placed. A city started on the map pays upkeep for
+  each building from the start; they work like built ones (staff, students, patients) but count towards no milestone,
+  and they cannot be moved (bulldozing works).
 - **The import is cut at the edge of the playable area.** OSM extracts hold whole ways, which run past the 14.3 km square
   the game builds on. Ways are clipped at its edge: motorways, trunk, primary, secondary and tertiary roads and railways
   end just past it, where the game makes each an outside connection (on full Seattle: I-5, I-90, SR 520, SR 99 and about

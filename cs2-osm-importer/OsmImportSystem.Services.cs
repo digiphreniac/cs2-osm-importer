@@ -1,0 +1,554 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Game.Buildings;
+using Colossal.Mathematics;
+using Game.Common;
+using Game.Net;
+using Game.Prefabs;
+using Unity.Entities;
+using Unity.Mathematics;
+using ObjectTransform = Game.Objects.Transform;
+
+namespace cs2_osm_importer
+{
+    /// <summary>
+    /// OSM public services (OsmParser.Services) placed as vanilla service buildings: for each service, the largest of
+    /// its kind's vanilla buildings that fits, front on a street like the game's own placement, with its internal nets
+    /// and areas (QueueBuildingWithSubElements).
+    ///
+    /// A building fits when it stands on no street or path, keeps off the buildings already there (parking garages, park
+    /// buildings, other services), and either lies inside the service's site (school grounds, a campus; its front may
+    /// reach the street across the sidewalk) or covers the service's own building without covering the buildings around
+    /// it. A service where nothing fits is left out, with a log line.
+    ///
+    /// Inside a site, the campus's own driveways, footpaths, alleys and parking lots, and the importer's parking garages
+    /// and park buildings, give way: the vanilla building brings its own, so those under its footprint are deleted.
+    /// Streets, cycleways and tracks never give way, and nothing outside a site does.
+    ///
+    /// Placed in the editor, the buildings carry over into a city started on the map: the city marks them Native
+    /// (Game.Common.NativeSystem), which only stops them from being moved and from counting towards milestones.
+    /// </summary>
+    public partial class OsmImportSystem
+    {
+        private enum ServiceStep { NotStarted, WaitingForApply, Done }
+
+        // Vanilla buildings per kind, tried largest first.
+        private static readonly Dictionary<OsmServiceKind, string[]> ServicePrefabNames = new Dictionary<OsmServiceKind, string[]>
+        {
+            [OsmServiceKind.ElementarySchool] = new[] { "ElementarySchool01", "ElementarySchool02", "ElementarySchool03" },
+            [OsmServiceKind.HighSchool] = new[] { "HighSchool01", "HighSchool02", "HighSchool03" },
+            [OsmServiceKind.College] = new[] { "College01" },
+            [OsmServiceKind.University] = new[] { "University01", "College01" },
+            [OsmServiceKind.Hospital] = new[] { "Hospital01", "MedicalClinic01", "MedicalClinic02" },
+            [OsmServiceKind.Clinic] = new[] { "MedicalClinic01", "MedicalClinic02" },
+            [OsmServiceKind.Cemetery] = new[] { "Cemetery01", "Cemetery02" },
+            [OsmServiceKind.FireStation] = new[] { "FireStation01", "FireHouse01", "FireHouse02" },
+            [OsmServiceKind.PoliceStation] = new[] { "PoliceStation01", "PoliceStation03", "PoliceStation02" },
+            [OsmServiceKind.Prison] = new[] { "Prison01" },
+            [OsmServiceKind.TownHall] = new[] { "CityHall01" },
+            [OsmServiceKind.PostOffice] = new[] { "PostOffice01", "PostOffice02" },
+        };
+
+        // The front edge may stand this far outside a site's outline (the sidewalk between the grounds and the street).
+        private const float ServiceSiteFrontReach = 10f;
+        // Other points of the building may stand this far outside the site (outline drawing slack).
+        private const float ServiceSiteSlack = 2f;
+        // Footprint clearance from paths (streets use the parking street clearance).
+        private const float ServicePathClearance = 0.5f;
+        // The front edge's middle must be this close to a street that takes an entrance.
+        private const float ServiceEntranceGap = 6f;
+
+        private ServiceStep _serviceStep = ServiceStep.NotStarted;
+        private int _serviceWaitFrames, _serviceSettleFrames;
+        private readonly List<Entity> _serviceDefinitions = new List<Entity>();
+        private readonly List<Entity> _generatedServiceEntities = new List<Entity>();
+        private readonly HashSet<Entity> _servicePrefabs = new HashSet<Entity>();
+        private HashSet<Entity> _serviceBaselineBuildings = new HashSet<Entity>();
+        private int _queuedServices;
+
+        private void ResetServiceState()
+        {
+            _serviceStep = ServiceStep.NotStarted;
+            _serviceWaitFrames = 0;
+            _serviceSettleFrames = 0;
+            _serviceDefinitions.Clear();
+        }
+
+        private IEnumerable<Entity> TakeGeneratedServices()
+        {
+            var entities = _generatedServiceEntities.Where(e => e != Entity.Null && EntityManager.Exists(e)).ToList();
+            _generatedServiceEntities.Clear();
+            return entities;
+        }
+
+        private bool ServiceGroupSelected(OsmServiceGroup group)
+        {
+            var o = _activeGenerateOptions;
+            switch (group)
+            {
+                case OsmServiceGroup.Education: return o.ServicesEducation;
+                case OsmServiceGroup.Health: return o.ServicesHealth;
+                case OsmServiceGroup.FirePolice: return o.ServicesFirePolice;
+                default: return o.ServicesAdminPost;
+            }
+        }
+
+        /// <summary>One step per call. True while the service work needs more frames.</summary>
+        private bool ProcessServiceStep()
+        {
+            try
+            {
+                switch (_serviceStep)
+                {
+                    case ServiceStep.NotStarted:
+                        _serviceStep = ServiceStep.Done;
+                        if (!(_activeGenerateOptions?.GenerateServices ?? false) || _document == null || _document.ServiceAreas.Count == 0)
+                            return false;
+                        var services = _document.ServiceAreas.Where(s => ServiceGroupSelected(OsmParser.ServiceGroup(s.Kind))).ToList();
+                        if (services.Count == 0)
+                            return false;
+                        SetStatus(LF("OsmImporter.Status.BuildingServices", "Placing {0} public service buildings...", services.Count));
+                        QueueServices(services);
+                        if (_serviceDefinitions.Count == 0)
+                            return false;
+                        _serviceStep = ServiceStep.WaitingForApply;
+                        _serviceWaitFrames = 0;
+                        _serviceSettleFrames = 0;
+                        return true;
+
+                    case ServiceStep.WaitingForApply:
+                        _serviceWaitFrames++;
+                        if (!DefinitionsApplied(_serviceDefinitions, ref _serviceSettleFrames) && _serviceWaitFrames < MaxApplyWaitFrames)
+                            return true;
+                        var built = 0;
+                        foreach (var p in _servicePrefabs)
+                            foreach (var e in QueryEntitiesWithPrefab(p, ComponentType.ReadOnly<ObjectTransform>()))
+                                if (!_serviceBaselineBuildings.Contains(e) && !EntityManager.HasComponent<Owner>(e))
+                                {
+                                    _generatedServiceEntities.Add(e);
+                                    built++;
+                                }
+                        HasGeneratedAssets |= built > 0;
+                        Mod.log.Info($"Services built: {built}/{_queuedServices} service buildings (after {_serviceWaitFrames} frames); " +
+                                     $"{DestroyProcessedDefinitions(_serviceDefinitions)} processed definitions cleared.");
+                        _serviceStep = ServiceStep.Done;
+                        _postStepSettle = true;
+                        return true;
+
+                    default:
+                        return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Mod.log.Error(ex);
+                _serviceStep = ServiceStep.Done;
+                return false;
+            }
+        }
+
+        /// <summary>An oriented rectangle on the ground: centre, front direction (unit), width across it, depth along it.</summary>
+        private struct Footprint
+        {
+            public float2 Center, Front;
+            public float Width, Depth;
+
+            public float2 Side => new float2(Front.y, -Front.x);
+
+            public IEnumerable<float2> Corners()
+            {
+                var s = Side * (Width * 0.5f);
+                var f = Front * (Depth * 0.5f);
+                yield return Center + s + f;
+                yield return Center - s + f;
+                yield return Center - s - f;
+                yield return Center + s - f;
+            }
+
+            /// <summary>Points on a grid of at most `step` metres over the footprint (edges included), with their depth fraction (1 = front).</summary>
+            public IEnumerable<(float2 P, float Front)> Samples(float step, float inset)
+            {
+                var nw = math.max(1, (int)math.ceil((Width - 2f * inset) / step));
+                var nd = math.max(1, (int)math.ceil((Depth - 2f * inset) / step));
+                for (var i = 0; i <= nw; i++)
+                for (var j = 0; j <= nd; j++)
+                {
+                    var w = -Width * 0.5f + inset + (Width - 2f * inset) * i / nw;
+                    var d = -Depth * 0.5f + inset + (Depth - 2f * inset) * j / nd;
+                    yield return (Center + Side * w + Front * d, (float)j / nd);
+                }
+            }
+
+            public bool Contains(float2 p, float margin = 0f)
+            {
+                var d = p - Center;
+                return math.abs(math.dot(d, Side)) <= Width * 0.5f - margin && math.abs(math.dot(d, Front)) <= Depth * 0.5f - margin;
+            }
+
+            /// <summary>Separating-axis overlap of two rectangles.</summary>
+            public bool Overlaps(Footprint o)
+            {
+                foreach (var axis in new[] { Front, Side, o.Front, o.Side })
+                {
+                    float min1 = float.MaxValue, max1 = float.MinValue, min2 = float.MaxValue, max2 = float.MinValue;
+                    foreach (var c in Corners()) { var v = math.dot(c, axis); min1 = math.min(min1, v); max1 = math.max(max1, v); }
+                    foreach (var c in o.Corners()) { var v = math.dot(c, axis); min2 = math.min(min2, v); max2 = math.max(max2, v); }
+                    if (max1 <= min2 || max2 <= min1)
+                        return false;
+                }
+                return true;
+            }
+        }
+
+        private void QueueServices(List<OsmServiceArea> services)
+        {
+            _queuedServices = 0;
+            _servicePrefabs.Clear();
+            var prefabsByKind = new Dictionary<OsmServiceKind, List<(Entity Prefab, float2 Size)>>();
+            var missing = new List<string>();
+            foreach (var pair in ServicePrefabNames)
+            {
+                var list = new List<(Entity, float2)>();
+                foreach (var name in pair.Value)
+                {
+                    var p = FindPrefabByName(name);
+                    if (p == Entity.Null || !EntityManager.HasComponent<ObjectGeometryData>(p) || !EntityManager.HasComponent<BuildingData>(p))
+                    {
+                        missing.Add(name);
+                        continue;
+                    }
+                    list.Add((p, EntityManager.GetComponentData<ObjectGeometryData>(p).m_Size.xz));
+                    _servicePrefabs.Add(p);
+                }
+                prefabsByKind[pair.Key] = list.OrderByDescending(x => x.Item2.x * x.Item2.y).ToList();
+            }
+            if (missing.Count > 0)
+                Mod.log.Warn($"Services: vanilla buildings not found: {string.Join(", ", missing.Distinct())}.");
+
+            _serviceBaselineBuildings = new HashSet<Entity>();
+            foreach (var p in _servicePrefabs)
+                _serviceBaselineBuildings.UnionWith(QueryEntitiesWithPrefab(p, ComponentType.ReadOnly<ObjectTransform>()));
+
+            // Buildings already standing (parking garages, park buildings, the map's own): new ones keep off them.
+            var placed = new List<(Footprint Footprint, Entity Entity)>();
+            var generated = new HashSet<Entity>(_generatedParkingSurfaces.Concat(_generatedParkEntities));
+            foreach (var e in QueryEntities(ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<ObjectTransform>(), ComponentType.ReadOnly<PrefabRef>()))
+            {
+                var prefab = EntityManager.GetComponentData<PrefabRef>(e).m_Prefab;
+                if (!EntityManager.HasComponent<ObjectGeometryData>(prefab))
+                    continue;
+                var t = EntityManager.GetComponentData<ObjectTransform>(e);
+                var size = EntityManager.GetComponentData<ObjectGeometryData>(prefab).m_Size;
+                var front = math.mul(t.m_Rotation, new float3(0f, 0f, 1f)).xz;
+                if (EntityManager.HasComponent<Owner>(e))
+                    continue;
+                placed.Add((new Footprint { Center = t.m_Position.xz, Front = math.normalizesafe(front, new float2(0f, 1f)), Width = size.x, Depth = size.z }, e));
+            }
+
+            var streets = new ParkingStreetIndex(this);
+            var nets = new ServiceNetIndex(this);
+            var uniqueUsed = new HashSet<Entity>();
+            var skipped = new Dictionary<string, int>();
+            var loggedSkips = 0;
+            var counts = new Dictionary<string, int>();
+            int removedEdges = 0, removedObjects = 0;
+            // Large services first: a campus gets its building before a clinic on its edge takes the spot.
+            foreach (var service in services.OrderByDescending(s => s.IsSite).ThenByDescending(s => ParkingGeometry.SignedArea(s.Ring)))
+            {
+                var candidates = prefabsByKind.TryGetValue(service.Kind, out var c) ? c : null;
+                if (candidates == null || candidates.Count == 0)
+                    continue;
+                var reason = TryPlaceService(service, candidates, streets, nets, placed, generated, uniqueUsed, out var prefab, out var footprint, out var removeEdges, out var removeObjects);
+                if (prefab == Entity.Null)
+                {
+                    // Counted by reason without the blocking nets (those are in the per-service line).
+                    var key = reason.IndexOf(" (", StringComparison.Ordinal) is var cut && cut > 0 ? reason.Substring(0, cut) : reason;
+                    skipped[key] = skipped.TryGetValue(key, out var n) ? n + 1 : 1;
+                    if (loggedSkips++ < 40)
+                        Mod.log.Info($"Service {service.Kind} '{service.Name}' ({service.Id}) at ({ParkingGeometry.Centroid(service.Ring).x:F0}, {ParkingGeometry.Centroid(service.Ring).y:F0}): not placed, {reason}.");
+                    continue;
+                }
+                if (removeEdges.Count > 0 || removeObjects.Count > 0)
+                {
+                    // The campus's own nets, lots and buildings under the new building go first.
+                    var delete = new List<Entity>(removeObjects);
+                    delete.AddRange(removeEdges);
+                    delete.AddRange(FindNodesOnlyUsedBy(removeEdges));
+                    delete = delete.Where(x => EntityManager.Exists(x) && !EntityManager.HasComponent<Deleted>(x)).Distinct().ToList();
+                    using (var array = new Unity.Collections.NativeArray<Entity>(delete.ToArray(), Unity.Collections.Allocator.Temp))
+                    {
+                        EntityManager.AddComponent<Deleted>(array);
+                        EntityManager.AddComponent<Updated>(array);
+                    }
+                    placed.RemoveAll(p => removeObjects.Contains(p.Entity));
+                    removedEdges += removeEdges.Count;
+                    removedObjects += removeObjects.Count;
+                }
+                placed.Add((footprint, Entity.Null));
+                if (EntityManager.HasComponent<UniqueObjectData>(prefab))
+                    uniqueUsed.Add(prefab);
+                var rotation = quaternion.RotateY(math.atan2(footprint.Front.x, footprint.Front.y));
+                QueueBuildingWithSubElements(prefab, Lift(footprint.Center), rotation, (int)(service.Id & 0x7fffffff), _serviceDefinitions);
+                _queuedServices++;
+                var prefabName = _prefabSystem.GetPrefabName(prefab);
+                counts[prefabName] = counts.TryGetValue(prefabName, out var k) ? k + 1 : 1;
+            }
+
+            Mod.log.Info($"Services: {_queuedServices} of {services.Count} public services placed ({string.Join(", ", counts.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}); " +
+                         $"not placed: {(skipped.Count == 0 ? "none" : string.Join(", ", skipped.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}")))}; " +
+                         $"{removedEdges} campus driveway, path and lot aisle edges and {removedObjects} parking lots, garages and park buildings under them removed.");
+        }
+
+        /// <summary>The largest candidate that fits on a street-facing side of the service, or a reason none does.</summary>
+        private string TryPlaceService(OsmServiceArea service, List<(Entity Prefab, float2 Size)> candidates, ParkingStreetIndex streets, ServiceNetIndex nets,
+            List<(Footprint Footprint, Entity Entity)> placed, HashSet<Entity> generated, HashSet<Entity> uniqueUsed, out Entity prefab, out Footprint footprint,
+            out HashSet<Entity> removeEdges, out HashSet<Entity> removeObjects)
+        {
+            prefab = Entity.Null;
+            footprint = default;
+            removeEdges = new HashSet<Entity>();
+            removeObjects = new HashSet<Entity>();
+            // Inside the site (or across the sidewalk at its edge): a point the campus owns.
+            bool OnSite(float2 p) => service.IsSite && (ParkingGeometry.Contains(service.Ring, p) || ParkingGeometry.DistanceToRing(service.Ring, p) <= ServiceSiteFrontReach);
+            var rect = ParkingGeometry.MinAreaRectangle(service.Ring);
+            var frontages = streets.FindFrontages(rect);
+            if (frontages.Count == 0)
+                return "no street in front";
+            var centroid = ParkingGeometry.Centroid(service.Ring);
+            // The furthest a failure got, for the log: street/path < other building < outline.
+            var reason = "too small for any vanilla building";
+            var rank = 0;
+            var blockers = new Dictionary<string, int>();
+            void Fail(int r, string text)
+            {
+                if (r > rank)
+                {
+                    rank = r;
+                    reason = text;
+                }
+            }
+
+            foreach (var (prefabEntity, size) in candidates)
+            {
+                if (uniqueUsed.Contains(prefabEntity))
+                {
+                    Fail(1, "its vanilla building is unique and already placed");
+                    continue;
+                }
+                foreach (var (front, outside, _) in frontages)
+                {
+                    var side = new float2(front.y, -front.x);
+                    // Along this side of the outline: from the outline's middle and both ends to the nearest street point.
+                    var along = math.abs(math.dot(side, rect.AxisU)) > 0.5f ? rect.SizeU : rect.SizeV;
+                    var latMiddle = math.dot(rect.Center - outside, side);
+                    var room = math.max(0f, (along - size.x) * 0.5f);
+                    // The middle first, then outwards every 16 m to both ends, then the street point itself.
+                    var laterals = new List<float> { latMiddle };
+                    for (var off = 16f; off < room; off += 16f)
+                    {
+                        laterals.Add(latMiddle - off);
+                        laterals.Add(latMiddle + off);
+                    }
+                    laterals.Add(latMiddle - room);
+                    laterals.Add(latMiddle + room);
+                    laterals.Add(0f);
+                    foreach (var lateral in laterals)
+                    {
+                        var fp = new Footprint { Center = outside + side * lateral - front * (size.y * 0.5f), Front = front, Width = size.x, Depth = size.y };
+                        var frontMiddle = fp.Center + front * (size.y * 0.5f);
+                        if (streets.EntranceRoadGap(frontMiddle) > ServiceEntranceGap)
+                        {
+                            Fail(2, "no usable street entrance");
+                            continue;
+                        }
+                        // A pedestrian street or highway within the game's 8.4 m connection reach of the front would take the
+                        // building's link instead of the street: only a campus driveway there may stay, and it goes.
+                        var linkRivals = new List<ServiceNetIndex.Hit>();
+                        if (streets.NonEntranceRoadNear(frontMiddle, 8.4f))
+                        {
+                            linkRivals = nets.Near(frontMiddle, 8.4f).Where(h => h.Name.StartsWith("Pedestrian Street", StringComparison.Ordinal) || h.Name.StartsWith("Highway", StringComparison.Ordinal)).ToList();
+                            if (linkRivals.Count == 0 || linkRivals.Any(h => !(h.Minor && OnSite(h.EdgeA) && OnSite(h.EdgeB))))
+                            {
+                                Fail(2, "no usable street entrance");
+                                continue;
+                            }
+                        }
+                        var under = nets.Under(fp);
+                        under.AddRange(linkRivals.Where(h => !under.Contains(h)));
+                        var blocking = under.Where(h => !(h.Minor && OnSite(h.EdgeA) && OnSite(h.EdgeB))).ToList();
+                        if (blocking.Count > 0)
+                        {
+                            foreach (var n in blocking.Select(h => h.Name).Distinct())
+                                blockers[n] = blockers.TryGetValue(n, out var bn) ? bn + 1 : 1;
+                            Fail(3, "a street or path runs through every spot");
+                            continue;
+                        }
+                        var inTheWay = placed.Where(o => o.Footprint.Overlaps(fp)).ToList();
+                        if (inTheWay.Any(o => !(generated.Contains(o.Entity) && OnSite(o.Footprint.Center))))
+                        {
+                            Fail(4, "another building stands in the way");
+                            continue;
+                        }
+                        if (service.IsSite)
+                        {
+                            if (fp.Samples(8f, 0f).Any(s => !ParkingGeometry.Contains(service.Ring, s.P) &&
+                                                            ParkingGeometry.DistanceToRing(service.Ring, s.P) > (s.Front >= 0.99f ? ServiceSiteFrontReach : ServiceSiteSlack)))
+                            {
+                                Fail(5, "the vanilla building does not fit inside the grounds");
+                                continue;
+                            }
+                        }
+                        else
+                        {
+                            if (!fp.Contains(centroid))
+                            {
+                                Fail(5, "the vanilla building cannot cover the OSM building");
+                                continue;
+                            }
+                            if (service.Obstacles.Any(o => o.Any(p => fp.Contains(p, 1f)) || fp.Contains(ParkingGeometry.Centroid(o), 1f)))
+                            {
+                                Fail(6, "the vanilla building would cover neighbouring buildings");
+                                continue;
+                            }
+                        }
+                        prefab = prefabEntity;
+                        footprint = fp;
+                        foreach (var h in under)
+                        {
+                            // A lot's aisle goes with its whole lot (the surface owns the aisles and stalls).
+                            if (EntityManager.HasComponent<Owner>(h.Edge) && EntityManager.GetComponentData<Owner>(h.Edge).m_Owner != Entity.Null)
+                                removeObjects.Add(EntityManager.GetComponentData<Owner>(h.Edge).m_Owner);
+                            else
+                                removeEdges.Add(h.Edge);
+                        }
+                        foreach (var o in inTheWay)
+                            removeObjects.Add(o.Entity);
+                        // A campus path or driveway left ending where a removed one went on would be a dead-end stub: it goes too.
+                        for (var round = 0; round < 8; round++)
+                        {
+                            var stubs = new List<Entity>();
+                            foreach (var removed in removeEdges)
+                            {
+                                if (!EntityManager.HasComponent<Edge>(removed))
+                                    continue;
+                                var edge = EntityManager.GetComponentData<Edge>(removed);
+                                foreach (var node in new[] { edge.m_Start, edge.m_End })
+                                {
+                                    if (!EntityManager.HasBuffer<ConnectedEdge>(node))
+                                        continue;
+                                    var left = new List<Entity>();
+                                    foreach (var c in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+                                        if (!removeEdges.Contains(c.m_Edge) && EntityManager.Exists(c.m_Edge) && !EntityManager.HasComponent<Deleted>(c.m_Edge))
+                                            left.Add(c.m_Edge);
+                                    if (left.Count == 1 && nets.ByEdge.TryGetValue(left[0], out var hit) && hit.Minor && (OnSite(hit.EdgeA) || OnSite(hit.EdgeB)) &&
+                                        !EntityManager.HasComponent<Owner>(left[0]))
+                                        stubs.Add(left[0]);
+                                }
+                            }
+                            if (stubs.Count == 0)
+                                break;
+                            removeEdges.UnionWith(stubs);
+                        }
+                        return null;
+                    }
+                }
+            }
+            return rank == 3 ? reason + " (" + string.Join(", ", blockers.OrderByDescending(b => b.Value).Take(4).Select(b => b.Key + " " + b.Value)) + ")" : reason;
+        }
+
+        /// <summary>Every net edge (streets, paths, tracks, lot aisles) on a grid, with its prefab name.</summary>
+        private sealed class ServiceNetIndex
+        {
+            private const float Cell = 32f;
+            private readonly Dictionary<(int, int), List<Hit>> _cells = new Dictionary<(int, int), List<Hit>>();
+            public readonly Dictionary<Entity, Hit> ByEdge = new Dictionary<Entity, Hit>();
+
+            internal sealed class Hit
+            {
+                public Entity Edge;
+                public string Name;
+                // A driveway, alley, footpath or lot aisle (not a street, cycleway or track): gives way inside a site.
+                public bool Minor;
+                public float2 EdgeA, EdgeB;
+                public float2 A, B;
+                public float Half;
+            }
+
+            public ServiceNetIndex(OsmImportSystem system)
+            {
+                var em = system.EntityManager;
+                foreach (var e in system.QueryEntities(ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(), ComponentType.ReadOnly<PrefabRef>()))
+                {
+                    var prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
+                    if (!em.HasComponent<NetGeometryData>(prefab))
+                        continue;
+                    var name = system._prefabSystem.GetPrefabName(prefab);
+                    var half = em.GetComponentData<NetGeometryData>(prefab).m_DefaultWidth * 0.5f;
+                    var curve = em.GetComponentData<Curve>(e).m_Bezier;
+                    var lower = name.ToLowerInvariant();
+                    var minor = !em.HasComponent<TrackData>(prefab) &&
+                                (lower.StartsWith("pedestrian street") || lower.Contains("alley") || name == ParkingPathPrefabName ||
+                                 (!em.HasComponent<RoadData>(prefab) && !lower.Contains("bike") && !lower.Contains("cycle")));
+                    var prev = curve.a.xz;
+                    var pieces = ParkingStreetIndex.CurvePieces(curve, 4);
+                    for (var i = 1; i <= pieces; i++)
+                    {
+                        var next = MathUtils.Position(curve, i / (float)pieces).xz;
+                        var min = math.min(prev, next) - half;
+                        var max = math.max(prev, next) + half;
+                        for (var x = (int)math.floor(min.x / Cell); x <= (int)math.floor(max.x / Cell); x++)
+                        for (var z = (int)math.floor(min.y / Cell); z <= (int)math.floor(max.y / Cell); z++)
+                        {
+                            if (!_cells.TryGetValue((x, z), out var list))
+                                _cells[(x, z)] = list = new List<Hit>();
+                            var hit = new Hit { Edge = e, Name = name, Minor = minor, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
+                            list.Add(hit);
+                            ByEdge[e] = hit;
+                        }
+                        prev = next;
+                    }
+                }
+            }
+
+            /// <summary>The net edges whose side comes within <paramref name="reach"/> of a point, one hit per edge.</summary>
+            public List<Hit> Near(float2 p, float reach)
+            {
+                var hits = new List<Hit>();
+                var seen = new HashSet<Entity>();
+                for (var x = (int)math.floor((p.x - reach) / Cell); x <= (int)math.floor((p.x + reach) / Cell); x++)
+                for (var z = (int)math.floor((p.y - reach) / Cell); z <= (int)math.floor((p.y + reach) / Cell); z++)
+                {
+                    if (!_cells.TryGetValue((x, z), out var list))
+                        continue;
+                    foreach (var s in list)
+                        if (!seen.Contains(s.Edge) && ParkingGeometry.DistanceToSegment(p, s.A, s.B) - s.Half < reach)
+                        {
+                            seen.Add(s.Edge);
+                            hits.Add(s);
+                        }
+                }
+                return hits;
+            }
+
+            /// <summary>The net edges that come within ServicePathClearance of the footprint (sampled every 4 m), one hit per edge.</summary>
+            public List<Hit> Under(Footprint fp)
+            {
+                var hits = new List<Hit>();
+                var seen = new HashSet<Entity>();
+                foreach (var (p, _) in fp.Samples(4f, 1f))
+                {
+                    if (!_cells.TryGetValue(((int)math.floor(p.x / Cell), (int)math.floor(p.y / Cell)), out var list))
+                        continue;
+                    foreach (var s in list)
+                        if (!seen.Contains(s.Edge) && ParkingGeometry.DistanceToSegment(p, s.A, s.B) < s.Half + ServicePathClearance)
+                        {
+                            seen.Add(s.Edge);
+                            hits.Add(s);
+                        }
+                }
+                return hits;
+            }
+        }
+    }
+}

@@ -23,7 +23,7 @@ namespace cs2_osm_importer
         private static readonly HashSet<string> ZoningTagKeys = new HashSet<string>(StringComparer.Ordinal)
         {
             "building", "building:levels", "height", "amenity", "shop", "office", "craft", "building:use", "tourism",
-            "healthcare", "religion",
+            "healthcare", "religion", "name", "isced:level",
         };
 
         // Density from footprint size and floors, where the type alone does not tell. Medians on Seattle: house
@@ -137,6 +137,16 @@ namespace cs2_osm_importer
                 landuse.Add(area);
             }
 
+            // Public services (OsmParser.Services): sites here, buildings and points below.
+            var services = new List<ServiceCandidate>();
+            void AddServiceSite(long id, OsmServiceKind kind, Dictionary<string, string> tags, List<float2> ring)
+            {
+                if (ring == null)
+                    return;
+                tags.TryGetValue("name", out var name);
+                services.Add(new ServiceCandidate { Id = id, Kind = kind, Name = name, IsSite = true, Ring = ring, Area = ParkingGeometry.SignedArea(ring), Centroid = ParkingGeometry.Centroid(ring) });
+            }
+
             var buildingElements = new List<BuildingWay>();
             Dictionary<long, XmlElement> wayById = null;
             foreach (XmlElement wayElement in wayElements)
@@ -148,9 +158,14 @@ namespace cs2_osm_importer
                 var id = ReadLong(wayElement, "id");
                 // A building that also has a used key (amenity=school, man_made...).
                 if (tags.TryGetValue("building", out var b) && b != "no")
+                {
                     buildingElements.Add(new BuildingWay { Id = id, Refs = ids, Tags = tags });
-                else if (LandZoneKind(tags) is OsmZoneKind kind)
+                    continue;
+                }
+                if (LandZoneKind(tags) is OsmZoneKind kind)
                     AddArea(id, kind, Ring(ids));
+                if (ServiceKindOf(tags) is OsmServiceKind serviceKind)
+                    AddServiceSite(id, serviceKind, tags, Ring(ids));
             }
 
             var relations = xml.SelectNodes("/osm/relation");
@@ -163,7 +178,8 @@ namespace cs2_osm_importer
                         continue;
                     var isBuilding = tags.TryGetValue("building", out var b) && b != "no";
                     var landKind = isBuilding ? null : LandZoneKind(tags);
-                    if (!isBuilding && landKind == null)
+                    var serviceKind = isBuilding ? null : ServiceKindOf(tags);
+                    if (!isBuilding && landKind == null && serviceKind == null)
                         continue;
                     if (wayById == null)
                     {
@@ -185,7 +201,12 @@ namespace cs2_osm_importer
                         if (isBuilding)
                             buildingElements.Add(new BuildingWay { Id = relationId, Refs = ring, Tags = tags });
                         else
-                            AddArea(relationId, landKind.Value, Ring(ring));
+                        {
+                            if (landKind != null)
+                                AddArea(relationId, landKind.Value, Ring(ring));
+                            if (serviceKind != null)
+                                AddServiceSite(relationId, serviceKind.Value, tags, Ring(ring));
+                        }
                     }
                 }
             }
@@ -193,13 +214,19 @@ namespace cs2_osm_importer
             // Land-use lookup for buildings with no type: the smallest area containing the point.
             var landIndex = new ZoneAreaIndex(landuse);
 
-            // 2. Businesses mapped as points (shops, offices, restaurants), found inside buildings below.
+            // 2. Businesses mapped as points (shops, offices, restaurants), found inside buildings below; services too.
             var pois = new List<(float2 Position, bool Office)>();
+            var servicePoints = new List<(long Id, OsmServiceKind Kind, string Name, float2 Position)>();
             foreach (var pair in nodes)
             {
                 var t = pair.Value.Tags;
                 if (ReferenceEquals(t, GeoNode.NoTags))
                     continue;
+                if (ServiceKindOf(t) is OsmServiceKind pointKind && Position(pair.Key) is float2 sp)
+                {
+                    t.TryGetValue("name", out var pointName);
+                    servicePoints.Add((pair.Key, pointKind, pointName, sp));
+                }
                 var office = t.ContainsKey("office");
                 if (!office && !t.ContainsKey("shop") && !t.ContainsKey("craft") &&
                     !(t.TryGetValue("amenity", out var a) && CommercialAmenities.Contains(a)))
@@ -233,6 +260,26 @@ namespace cs2_osm_importer
                 poiCount.TryGetValue(host, out var c);
                 poiCount[host] = office ? (c.Shops, c.Offices + 1) : (c.Shops + 1, c.Offices);
             }
+
+            // Services mapped on buildings, and points inside one (the building is their outline).
+            foreach (var (area, tags, _) in buildings)
+                if (ServiceKindOf(tags) is OsmServiceKind buildingKind)
+                {
+                    tags.TryGetValue("name", out var buildingName);
+                    services.Add(new ServiceCandidate { Id = area.Id, Kind = buildingKind, Name = buildingName, Ring = area.Ring, Area = area.AreaSquareMeters, Centroid = ParkingGeometry.Centroid(area.Ring), Building = area });
+                }
+            var pointsWithoutBuilding = 0;
+            foreach (var (id, kind, name, p) in servicePoints)
+            {
+                var host = buildingIndex.Find(p);
+                if (host == null)
+                {
+                    pointsWithoutBuilding++;
+                    continue;
+                }
+                services.Add(new ServiceCandidate { Id = id, Kind = kind, Name = name, Ring = host.Ring, Area = host.AreaSquareMeters, Centroid = ParkingGeometry.Centroid(host.Ring), Building = host });
+            }
+            BuildServiceAreas(services, buildings.Select(x => x.Area).ToList(), document, pointsWithoutBuilding);
 
             var counts = new Dictionary<OsmZoneKind, int>();
             var unknown = 0;

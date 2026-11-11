@@ -79,10 +79,11 @@ namespace cs2_osm_importer
             doc.Lakes.AddRange(source.Lakes);
             doc.Trenches.AddRange(source.Trenches.Where(t => inside(t.Center)));
             doc.ZoneAreas.AddRange(source.ZoneAreas);
+            doc.ServiceAreas.AddRange(source.ServiceAreas.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));
 
             summary = $"starting tiles only: {whole} ways inside kept, {cut} cut at the starting area's edge, {dropped} outside left out, " +
                       $"{connections} highway and railway ways{(keepArterials ? " and arterials" : string.Empty)} kept across the map; " +
-                      $"{doc.Parks.Count} of {source.Parks.Count} parks and {doc.ParkingAreas.Count} of {source.ParkingAreas.Count} parking lots inside";
+                      $"{doc.Parks.Count} of {source.Parks.Count} parks, {doc.ParkingAreas.Count} of {source.ParkingAreas.Count} parking lots and {doc.ServiceAreas.Count} of {source.ServiceAreas.Count} public services inside";
             return doc;
         }
 

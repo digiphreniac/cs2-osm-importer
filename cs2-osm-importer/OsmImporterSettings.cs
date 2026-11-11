@@ -268,6 +268,21 @@ namespace cs2_osm_importer
         public bool DefaultZoneFromNeighbours { get; set; } = true;
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultGenerateServices { get; set; }
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultServicesEducation { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultServicesHealth { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultServicesFirePolice { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultServicesAdminPost { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
         public bool DefaultStartingTilesOnly { get; set; }
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
@@ -372,6 +387,11 @@ namespace cs2_osm_importer
             DefaultGenerateLakes = true;
             DefaultGenerateZoning = false;
             DefaultZoneFromNeighbours = true;
+            DefaultGenerateServices = false;
+            DefaultServicesEducation = true;
+            DefaultServicesHealth = true;
+            DefaultServicesFirePolice = true;
+            DefaultServicesAdminPost = true;
             DefaultStartingTilesOnly = false;
             DefaultKeepArterials = false;
             DefaultUnlockAllTiles = true;

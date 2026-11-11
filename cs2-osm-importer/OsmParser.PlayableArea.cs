@@ -196,6 +196,7 @@ namespace cs2_osm_importer
 
             var parks = document.Parks.RemoveAll(a => !InsideTerrain(ParkingGeometry.Centroid(a.Ring), 0f));
             var lots = document.ParkingAreas.RemoveAll(a => !InsideTerrain(ParkingGeometry.Centroid(a.Ring), 0f));
+            document.ServiceAreas.RemoveAll(a => !InsideTerrain(ParkingGeometry.Centroid(a.Ring), -EdgeInsetMeters));
             // A lot's aisles are paths planned inside its outline, so a lot reaching the edge is cut back inside it.
             var trimmed = 0;
             lots += document.ParkingAreas.RemoveAll(a =>

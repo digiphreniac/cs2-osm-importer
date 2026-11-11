@@ -474,6 +474,8 @@ namespace cs2_osm_importer
             objects.AddRange(TakeGeneratedParkingLots());
             // Park grass, park buildings (with their own paths and areas) and park trees.
             objects.AddRange(TakeGeneratedParks());
+            // Service buildings (with their own paths and areas).
+            objects.AddRange(TakeGeneratedServices());
             // Lake water sources (the water already there drains away once its sources are gone).
             objects.AddRange(TakeGeneratedLakes());
             BuildDeleteOrder(objects, _generatedEdgeEntities);
@@ -645,6 +647,7 @@ namespace cs2_osm_importer
                 ResetParkingLotState();
                 ResetParkState();
                 ResetZoneState();
+                ResetServiceState();
                 ResetLakeState();
                 // Lakes start filling now and rise slowly while the roads are built.
                 ProcessLakeStep();
@@ -1001,7 +1004,14 @@ namespace cs2_osm_importer
                         return;
                     }
 
-                    // Zoning last: the roadside cells behind parking lots and parks are blocked by then.
+                    // Public service buildings after parks: they keep off the park buildings and garages.
+                    if (ProcessServiceStep())
+                    {
+                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
+                    // Zoning last: the roadside cells behind parking lots, parks and service buildings are blocked by then.
                     if (ProcessZoneStep())
                     {
                         _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;

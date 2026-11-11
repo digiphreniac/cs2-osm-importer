@@ -97,6 +97,14 @@ namespace cs2_osm_importer
         public bool GenerateZoning { get; set; }
         public bool ZoneFromNeighbours { get; set; } = true;
 
+        // Place OSM public services (schools, hospitals, fire and police stations, town halls, post offices...) as the
+        // best-fitting vanilla service building, by group. Off by default: a city pays upkeep for each from the start.
+        public bool GenerateServices { get; set; }
+        public bool ServicesEducation { get; set; } = true;
+        public bool ServicesHealth { get; set; } = true;
+        public bool ServicesFirePolice { get; set; } = true;
+        public bool ServicesAdminPost { get; set; } = true;
+
         // Build only the map's starting tiles, plus the highways and railways (and with KeepArterials the primary roads)
         // across the whole map that tie them to the map edge (OsmParser.CutToStartArea).
         public bool StartingTilesOnly { get; set; }
@@ -153,6 +161,7 @@ namespace cs2_osm_importer
         // What OSM says the land is used for: building footprints and land-use areas, each with the zone it implies
         // (see OsmParser.Zoning). Generation zones the roadside cells from them when zoning is on.
         public List<OsmZoneArea> ZoneAreas { get; } = new List<OsmZoneArea>();
+        public List<OsmServiceArea> ServiceAreas { get; } = new List<OsmServiceArea>();
     }
 
     /// <summary>The zone a piece of land implies. NoZone: land that must stay unzoned (schools, parks, rail).</summary>
@@ -179,6 +188,42 @@ namespace cs2_osm_importer
         public bool IsBuilding { get; set; }
         public float AreaSquareMeters { get; set; }
         public List<float2> Ring { get; } = new List<float2>();
+    }
+
+    internal enum OsmServiceKind
+    {
+        ElementarySchool,
+        HighSchool,
+        College,
+        University,
+        Hospital,
+        Clinic,
+        Cemetery,
+        FireStation,
+        PoliceStation,
+        Prison,
+        TownHall,
+        PostOffice,
+    }
+
+    internal enum OsmServiceGroup
+    {
+        Education,
+        Health,
+        FirePolice,
+        AdminPost,
+    }
+
+    internal sealed class OsmServiceArea
+    {
+        public long Id { get; set; }
+        public OsmServiceKind Kind { get; set; }
+        public string Name { get; set; } = string.Empty;
+        // A site (amenity area: school grounds, hospital campus) the vanilla building must fit inside, or a building
+        // footprint it must cover without covering the neighbouring buildings in Obstacles.
+        public bool IsSite { get; set; }
+        public List<float2> Ring { get; } = new List<float2>();
+        public List<List<float2>> Obstacles { get; } = new List<List<float2>>();
     }
 
     internal sealed class OsmLake
