@@ -642,6 +642,7 @@ namespace cs2_osm_importer
                 _roadServiceUpgradesApplied = false;
                 ResetParkingLotState();
                 ResetParkState();
+                ResetZoneState();
                 ResetLakeState();
                 // Lakes start filling now and rise slowly while the roads are built.
                 ProcessLakeStep();
@@ -993,6 +994,13 @@ namespace cs2_osm_importer
 
                     // Parks after parking lots: their buildings keep off the lots' aisles and garages.
                     if (ProcessParkStep())
+                    {
+                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
+                    // Zoning last: the roadside cells behind parking lots and parks are blocked by then.
+                    if (ProcessZoneStep())
                     {
                         _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
                         return;

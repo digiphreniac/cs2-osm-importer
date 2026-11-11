@@ -165,7 +165,8 @@ namespace cs2_osm_importer
             var timer = new ParseTimer();
 
             var xml = new XmlDocument { XmlResolver = null };
-            var nodes = ReadOsmFile(options.Path, xml);
+            var buildingWays = new List<BuildingWay>();
+            var nodes = ReadOsmFile(options.Path, xml, buildingWays);
             timer.Mark("read");
             if (nodes.Count == 0)
                 throw new InvalidDataException("The OSM file does not contain any nodes.");
@@ -315,6 +316,9 @@ namespace cs2_osm_importer
             timer.Mark("parking");
             ReadParks(xml, wayElements, nodes, roadNodeIds, document, options);
             timer.Mark("parks");
+            ReadZoneAreas(xml, wayElements, buildingWays, nodes, roadNodeIds, document, options);
+            buildingWays = null;
+            timer.Mark("zoning");
             MarkAislesInsideParkingLots(finalWays, document.ParkingAreas);
             finalWays = PrioritizeWays(finalWays, priorityRoadNames);
             timer.Mark("aislesAndPriority");
@@ -381,6 +385,43 @@ namespace cs2_osm_importer
             public List<(string Name, string Value)> Attributes;
             public List<(string Name, List<(string Name, string Value)> Attributes)> Children;
             public long Id;
+        }
+
+        /// <summary>A building way without a used key, kept compact (node refs and tags) for zoning.</summary>
+        private sealed class BuildingWay
+        {
+            public long Id;
+            public List<long> Refs;
+            public Dictionary<string, string> Tags;
+        }
+
+        private static BuildingWay ToBuildingWay(PendingWay way)
+        {
+            Dictionary<string, string> tags = null;
+            var refs = new List<long>();
+            foreach (var (name, attributes) in way.Children)
+            {
+                if (name == "nd")
+                {
+                    foreach (var (n, v) in attributes)
+                        if (n == "ref" && long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r))
+                            refs.Add(r);
+                }
+                else if (name == "tag")
+                {
+                    string k = null, value = null;
+                    foreach (var (n, v) in attributes)
+                    {
+                        if (n == "k") k = v;
+                        else if (n == "v") value = v;
+                    }
+                    if (k != null && ZoningTagKeys.Contains(k))
+                        (tags ?? (tags = new Dictionary<string, string>(StringComparer.Ordinal)))[k] = value ?? string.Empty;
+                }
+            }
+            if (tags == null || !tags.TryGetValue("building", out var b) || b == "no" || refs.Count < 4 || refs[0] != refs[refs.Count - 1])
+                return null;
+            return new BuildingWay { Id = way.Id, Refs = refs, Tags = tags };
         }
 
         private static List<(string Name, string Value)> ReadAttributes(XmlReader reader)
@@ -457,7 +498,7 @@ namespace cs2_osm_importer
             return element;
         }
 
-        private static Dictionary<long, GeoNode> ReadOsmFile(string path, XmlDocument xml)
+        private static Dictionary<long, GeoNode> ReadOsmFile(string path, XmlDocument xml, List<BuildingWay> buildings = null)
         {
             var nodes = new Dictionary<long, GeoNode>();
             var root = xml.CreateElement("osm");
@@ -550,6 +591,8 @@ namespace cs2_osm_importer
                 {
                     if (relationWayIds.Contains(pending.Id))
                         root.AppendChild(BuildWay(xml, pending));
+                    else if (buildings != null && ToBuildingWay(pending) is BuildingWay building)
+                        buildings.Add(building);
                 }
                 else if (item is XmlNode element)
                 {

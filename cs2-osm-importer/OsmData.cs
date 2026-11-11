@@ -91,6 +91,12 @@ namespace cs2_osm_importer
         // must have the lake bed below the shore).
         public bool GenerateLakes { get; set; } = true;
 
+        // Zone the roadside zone cells from what OSM records on that land (building types, land use, shops and
+        // offices). Off by default. With ZoneFromNeighbours, cells OSM says nothing about take the zone of the
+        // nearby zoned frontage; without it they stay unzoned.
+        public bool GenerateZoning { get; set; }
+        public bool ZoneFromNeighbours { get; set; } = true;
+
         // Road segments queued per frame within a generation phase. 0 (default) = all in one frame, which avoids
         // CS2 merging new points into nodes from earlier frames (see OsmImportSystem.SegmentsPerFrameLimit).
         // Only lower it to spread a very large import over frames, at the cost of broken chains at batch boundaries.
@@ -135,6 +141,36 @@ namespace cs2_osm_importer
         // Where a bridge crosses a way that dips under it: generation lowers the ground there to that way's height,
         // the trench the heightmap has filled in (see OsmImportSystem.Trenches).
         public List<OsmTrench> Trenches { get; } = new List<OsmTrench>();
+
+        // What OSM says the land is used for: building footprints and land-use areas, each with the zone it implies
+        // (see OsmParser.Zoning). Generation zones the roadside cells from them when zoning is on.
+        public List<OsmZoneArea> ZoneAreas { get; } = new List<OsmZoneArea>();
+    }
+
+    /// <summary>The zone a piece of land implies. NoZone: land that must stay unzoned (schools, parks, rail).</summary>
+    internal enum OsmZoneKind : byte
+    {
+        NoZone,
+        ResidentialLow,
+        ResidentialRow,
+        ResidentialMedium,
+        ResidentialHigh,
+        ResidentialMixed,
+        CommercialLow,
+        CommercialHigh,
+        OfficeLow,
+        OfficeHigh,
+        Industrial,
+    }
+
+    internal sealed class OsmZoneArea
+    {
+        public long Id { get; set; }
+        public OsmZoneKind Kind { get; set; }
+        // A building footprint (decides the zone of the frontage in front of it) or a land-use area (fallback).
+        public bool IsBuilding { get; set; }
+        public float AreaSquareMeters { get; set; }
+        public List<float2> Ring { get; } = new List<float2>();
     }
 
     internal sealed class OsmLake

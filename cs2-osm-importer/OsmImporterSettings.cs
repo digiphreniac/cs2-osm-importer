@@ -261,6 +261,12 @@ namespace cs2_osm_importer
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
         public bool DefaultGenerateLakes { get; set; } = true;
 
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultGenerateZoning { get; set; }
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultZoneFromNeighbours { get; set; } = true;
+
         // Reset generate defaults button (rendered inline at the bottom of the generate defaults group)
         [SettingsUIButton]
         [SettingsUIConfirmation]
@@ -355,6 +361,8 @@ namespace cs2_osm_importer
             DefaultGenerateParkingLots = true;
             DefaultGenerateParks = true;
             DefaultGenerateLakes = true;
+            DefaultGenerateZoning = false;
+            DefaultZoneFromNeighbours = true;
         }
 
         private static string GetDefaultOsmPath()

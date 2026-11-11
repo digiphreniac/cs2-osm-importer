@@ -55,6 +55,14 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   (rail yards) are left out, and one-way carriageways either side of a track in a median (Martin Luther King Jr Way)
   are moved out to clear it. Streets with freight track mapped along them (Colorado Ave S, the Marginal Ways in
   Seattle) still lie on the track.
+- **Zoning is applied when the city starts, not kept in the map.** With **Zoning** ticked, Generate zones the land
+  along the roads from what OSM records there: building types (house, apartments, retail, office, warehouse...), land-use
+  areas, and shops and offices mapped inside buildings. Schools, parks, churches, rail land and the like stay unzoned.
+  With **Zone gaps from neighbours**, frontage OSM records nothing about takes the zone of the zoned frontage next to it.
+  A saved map does not keep zoning, so Generate also writes it to `ModsData/cs2_osm_importer/zoning`, and a new city
+  zones itself from the file that matches its roads (the 20 newest files are kept). A map generated again without
+  zoning still matches its older file, so delete that file to start the city unzoned. The game grows its own buildings
+  on the zones as demand allows; that needs people able to move in over a road from outside the map.
 - **Streets that carry a tram get no painted bike lanes.** Cyclists ride in the road's own lanes there: with both on
   a street, trams could not be routed along it. (On full Seattle, trams can run both street tram lines end to end
   in both directions.)

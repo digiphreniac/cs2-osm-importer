@@ -55,6 +55,11 @@ namespace cs2_osm_importer
                 _framesUntilTramRestore = -1;
                 RestoreTramEdges();
             }
+            if (_framesUntilZoning >= 0 && --_framesUntilZoning <= 0)
+            {
+                _framesUntilZoning = -1;
+                ApplySavedZoning();
+            }
             if (_framesUntilRefresh < 0 || --_framesUntilRefresh > 0)
                 return;
             _framesUntilRefresh = -1;
@@ -81,6 +86,7 @@ namespace cs2_osm_importer
             if (nodesTouched > 0)
                 Mod.log.Info($"New city: refreshed {nodesTouched} network junctions so the game rebuilds their lanes (crosswalks were missing).");
             StartTramLaneRebuild();
+            _framesUntilZoning = ZoningDelayFrames;
         }
 
         // Street tram edges come in from the map with lanes the game's pathfinder cannot route a tram along at some

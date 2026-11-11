@@ -121,6 +121,8 @@ namespace cs2_osm_importer
             ("parkingLots", "OsmImporter.Label.GenerateParkingLots", "Parking lots"),
             ("parks", "OsmImporter.Label.GenerateParks", "Parks"),
             ("lakes", "OsmImporter.Label.GenerateLakes", "Lakes"),
+            ("zoning", "OsmImporter.Label.GenerateZoning", "Zoning"),
+            ("zoneFromNeighbours", "OsmImporter.Label.ZoneFromNeighbours", "Zone gaps from neighbours"),
         };
 
         private string _lastRoadTypeCountsJson = string.Empty;
@@ -639,6 +641,8 @@ namespace cs2_osm_importer
                 GenerateParkingLots = IsRoadUpgradeSelected("parkingLots"),
                 GenerateParks = IsRoadUpgradeSelected("parks"),
                 GenerateLakes = IsRoadUpgradeSelected("lakes"),
+                GenerateZoning = IsRoadUpgradeSelected("zoning"),
+                ZoneFromNeighbours = IsRoadUpgradeSelected("zoneFromNeighbours"),
             };
             foreach (var roadType in selectedTypes)
             {
@@ -784,6 +788,8 @@ namespace cs2_osm_importer
                 h = h * 31 + (s.DefaultGenerateParkingLots ? 1 : 0);
                 h = h * 31 + (s.DefaultGenerateParks ? 1 : 0);
                 h = h * 31 + (s.DefaultGenerateLakes ? 1 : 0);
+                h = h * 31 + (s.DefaultGenerateZoning ? 1 : 0);
+                h = h * 31 + (s.DefaultZoneFromNeighbours ? 1 : 0);
                 return h;
             }
         }
@@ -878,11 +884,13 @@ namespace cs2_osm_importer
                 _roadUpgradeSelections["parkingLots"] = settings.DefaultGenerateParkingLots;
                 _roadUpgradeSelections["parks"] = settings.DefaultGenerateParks;
                 _roadUpgradeSelections["lakes"] = settings.DefaultGenerateLakes;
+                _roadUpgradeSelections["zoning"] = settings.DefaultGenerateZoning;
+                _roadUpgradeSelections["zoneFromNeighbours"] = settings.DefaultZoneFromNeighbours;
             }
             else
             {
                 foreach (var upgrade in SupportedRoadUpgrades)
-                    _roadUpgradeSelections[upgrade.Key] = true;
+                    _roadUpgradeSelections[upgrade.Key] = upgrade.Key != "zoning";
             }
 
             BumpFieldVersion();
