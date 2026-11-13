@@ -39,6 +39,8 @@
   "OsmImporter.Label.ServicesFirePolice": "Fire, police and prisons",
   "OsmImporter.Label.ServicesAdminPost": "Town halls and post offices",
   "OsmImporter.Status.BuildingServices": "Placing {0} public service buildings...",
+  "OsmImporter.Label.GenerateUtilities": "Power and water",
+  "OsmImporter.Status.BuildingUtilities": "Building power lines and water pipes...",
   "OsmImporter.Label.StartingTilesOnly": "Starting tiles only",
   "OsmImporter.Label.KeepArterials": "Keep arterials outside",
   "OsmImporter.Label.UnlockAllTiles": "Unlock all tiles",

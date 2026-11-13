@@ -105,6 +105,10 @@ namespace cs2_osm_importer
         public bool ServicesFirePolice { get; set; } = true;
         public bool ServicesAdminPost { get; set; } = true;
 
+        // Electricity and water: OSM power lines (to the map edge, where the city imports power) and substations as
+        // transformer stations, and water pipes from the streets to the map edge (fresh water in, sewage out).
+        public bool GenerateUtilities { get; set; } = true;
+
         // Build only the map's starting tiles, plus the highways and railways (and with KeepArterials the primary roads)
         // across the whole map that tie them to the map edge (OsmParser.CutToStartArea).
         public bool StartingTilesOnly { get; set; }
@@ -165,6 +169,8 @@ namespace cs2_osm_importer
         // Every natural=water area (lakes, rivers, canals, ponds) and reservoir, with its islands as holes: Generate
         // clears the map's own trees out of them.
         public List<OsmLake> WaterAreas { get; } = new List<OsmLake>();
+        public List<OsmPowerLine> PowerLines { get; } = new List<OsmPowerLine>();
+        public List<OsmSubstation> Substations { get; } = new List<OsmSubstation>();
     }
 
     /// <summary>The zone a piece of land implies. NoZone: land that must stay unzoned (schools, parks, rail).</summary>
@@ -227,6 +233,26 @@ namespace cs2_osm_importer
         public bool IsSite { get; set; }
         public List<float2> Ring { get; } = new List<float2>();
         public List<List<float2>> Obstacles { get; } = new List<List<float2>>();
+    }
+
+    internal sealed class OsmPowerLine
+    {
+        public long Id { get; set; }
+        // power=cable (underground or under water) rather than an overhead line.
+        public bool Cable { get; set; }
+        public int VoltageKv { get; set; }
+        // World XZ, in order; NodeIds aligned (0 for points added by clipping).
+        public List<float2> Points { get; } = new List<float2>();
+        public List<long> NodeIds { get; } = new List<long>();
+    }
+
+    internal sealed class OsmSubstation
+    {
+        public long Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        // The fenced site; a 30 m square around the point for a substation mapped as a point.
+        public bool IsPoint { get; set; }
+        public List<float2> Ring { get; } = new List<float2>();
     }
 
     internal sealed class OsmLake

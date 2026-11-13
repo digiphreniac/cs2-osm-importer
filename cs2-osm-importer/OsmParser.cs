@@ -319,6 +319,8 @@ namespace cs2_osm_importer
             ReadZoneAreas(xml, wayElements, buildingWays, nodes, roadNodeIds, document, options);
             buildingWays = null;
             timer.Mark("zoning");
+            ReadPower(xml, wayElements, nodes, roadNodeIds, document, options);
+            timer.Mark("power");
             finalWays = ClipToPlayableArea(finalWays, document);
             timer.Mark("playableArea");
             MarkAislesInsideParkingLots(finalWays, document.ParkingAreas);
@@ -378,7 +380,7 @@ namespace cs2_osm_importer
         /// </summary>
         private static readonly HashSet<string> UsedWayKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "highway", "railway", "leisure", "natural", "landuse", "man_made", "water", "amenity", "parking",
+            "highway", "railway", "leisure", "natural", "landuse", "man_made", "water", "amenity", "parking", "power",
         };
 
         /// <summary>A way read without building its XML element yet: attributes and child elements, in file order.</summary>

@@ -139,6 +139,8 @@ namespace cs2_osm_importer
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesFirePolice]", "Default state for the fire and police toggle under service buildings." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesAdminPost]", "Default: town halls and post offices" },
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesAdminPost]", "Default state for the town hall and post office toggle under service buildings." },
+            { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultGenerateUtilities]", "Default: power and water" },
+            { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultGenerateUtilities]", "Default state for the power and water toggle: OSM transmission lines and substations become high-voltage lines and transformer stations, and water pipes run from the streets to the map edge, so the city imports electricity and water and exports sewage." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultStartingTilesOnly]", "Default: starting tiles only" },
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultStartingTilesOnly]", "Default state for the starting tiles toggle: Generate builds only the map's starting tiles, plus the highways and railways across the whole map that connect them to the map edge." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultKeepArterials]", "Default: keep arterials outside" },

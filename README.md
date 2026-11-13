@@ -77,6 +77,15 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   library, kindergarten or courthouse building, so those are not placed. A city started on the map pays upkeep for
   each building from the start; they work like built ones (staff, students, patients) but count towards no milestone,
   and they cannot be moved (bulldozing works).
+- **Power and water come in from outside the map.** With **Power and water** ticked (on by default), Generate builds
+  the OSM transmission lines (power=line as high-voltage lines, power=cable as ground cables) and a transformer station
+  at each substation a line reaches; the lines that leave the map end past its edge, where the city imports power (on
+  full Seattle: 100 km of line, 10 imports, 8 transformer stations). CS2 streets carry the low voltage and the water
+  and sewage pipes themselves, and OSM barely maps distribution lines or mains, so neither is imported: a water pipe
+  runs from each street that leaves the map out past the edge instead (56 on full Seattle), for fresh water in and
+  sewage out. A transformer station that does not fit at its substation is left out; lines ending there meet at the
+  substation so power still passes on. A substation no mapped line reaches gets no station (Seattle's downtown
+  feeders are underground and unmapped). In a full-Seattle city 96% of buildings had power and 97% water.
 - **The import is cut at the edge of the playable area.** OSM extracts hold whole ways, which run past the 14.3 km square
   the game builds on. Ways are clipped at its edge: motorways, trunk, primary, secondary and tertiary roads and railways
   end just past it, where the game makes each an outside connection (on full Seattle: I-5, I-90, SR 520, SR 99 and about

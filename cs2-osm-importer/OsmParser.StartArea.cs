@@ -78,6 +78,9 @@ namespace cs2_osm_importer
             doc.Parks.AddRange(source.Parks.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));
             doc.Lakes.AddRange(source.Lakes);
             doc.WaterAreas.AddRange(source.WaterAreas);
+            // Power lines and substations across the whole map, like the highways: they bring the power in from the edge.
+            doc.PowerLines.AddRange(source.PowerLines);
+            doc.Substations.AddRange(source.Substations);
             doc.Trenches.AddRange(source.Trenches.Where(t => inside(t.Center)));
             doc.ZoneAreas.AddRange(source.ZoneAreas);
             doc.ServiceAreas.AddRange(source.ServiceAreas.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));

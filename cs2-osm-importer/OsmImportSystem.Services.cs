@@ -31,7 +31,14 @@ namespace cs2_osm_importer
     /// </summary>
     public partial class OsmImportSystem
     {
-        private enum ServiceStep { NotStarted, WaitingForApply, Done }
+        private enum ServiceStep { NotStarted, Settling, Queueing, WaitingForApply, Done }
+
+        // Full Seattle exited silently twice while the game applied every service building, with its sub-nets, and the
+        // deletions under them in one frame (at 19 GB). The deletions go first, then the buildings in small batches.
+        private const int ServiceBuildingsPerFrame = 16;
+        private const int ServiceDeleteSettleFrames = 10;
+        private PlacementContext _servicePlan;
+        private int _serviceQueueIndex;
 
         // Vanilla buildings per kind, tried largest first.
         private static readonly Dictionary<OsmServiceKind, string[]> ServicePrefabNames = new Dictionary<OsmServiceKind, string[]>
@@ -109,9 +116,26 @@ namespace cs2_osm_importer
                         if (services.Count == 0)
                             return false;
                         SetStatus(LF("OsmImporter.Status.BuildingServices", "Placing {0} public service buildings...", services.Count));
-                        QueueServices(services);
-                        if (_serviceDefinitions.Count == 0)
+                        _servicePlan = QueueServices(services);
+                        if (_servicePlan.Buildings.Count == 0)
                             return false;
+                        ApplyPlannedDeletes(_servicePlan);
+                        _serviceStep = ServiceStep.Settling;
+                        _serviceWaitFrames = 0;
+                        _serviceQueueIndex = 0;
+                        return true;
+
+                    case ServiceStep.Settling:
+                        if (++_serviceWaitFrames < ServiceDeleteSettleFrames)
+                            return true;
+                        _serviceStep = ServiceStep.Queueing;
+                        return true;
+
+                    case ServiceStep.Queueing:
+                        _serviceQueueIndex = QueuePlannedBuildings(_servicePlan, _serviceQueueIndex, ServiceBuildingsPerFrame, _serviceDefinitions);
+                        if (_serviceQueueIndex < _servicePlan.Buildings.Count)
+                            return true;
+                        _servicePlan = null;
                         _serviceStep = ServiceStep.WaitingForApply;
                         _serviceWaitFrames = 0;
                         _serviceSettleFrames = 0;
@@ -201,7 +225,8 @@ namespace cs2_osm_importer
             }
         }
 
-        private void QueueServices(List<OsmServiceArea> services)
+        /// <summary>Plans every service building (nothing is queued or deleted yet; see the Settling and Queueing steps).</summary>
+        private PlacementContext QueueServices(List<OsmServiceArea> services)
         {
             _queuedServices = 0;
             _servicePrefabs.Clear();
@@ -230,36 +255,17 @@ namespace cs2_osm_importer
             foreach (var p in _servicePrefabs)
                 _serviceBaselineBuildings.UnionWith(QueryEntitiesWithPrefab(p, ComponentType.ReadOnly<ObjectTransform>()));
 
-            // Buildings already standing (parking garages, park buildings, the map's own): new ones keep off them.
-            var placed = new List<(Footprint Footprint, Entity Entity)>();
-            var generated = new HashSet<Entity>(_generatedParkingSurfaces.Concat(_generatedParkEntities));
-            foreach (var e in QueryEntities(ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<ObjectTransform>(), ComponentType.ReadOnly<PrefabRef>()))
-            {
-                var prefab = EntityManager.GetComponentData<PrefabRef>(e).m_Prefab;
-                if (!EntityManager.HasComponent<ObjectGeometryData>(prefab))
-                    continue;
-                var t = EntityManager.GetComponentData<ObjectTransform>(e);
-                var size = EntityManager.GetComponentData<ObjectGeometryData>(prefab).m_Size;
-                var front = math.mul(t.m_Rotation, new float3(0f, 0f, 1f)).xz;
-                if (EntityManager.HasComponent<Owner>(e))
-                    continue;
-                placed.Add((new Footprint { Center = t.m_Position.xz, Front = math.normalizesafe(front, new float2(0f, 1f)), Width = size.x, Depth = size.z }, e));
-            }
-
-            var streets = new ParkingStreetIndex(this);
-            var nets = new ServiceNetIndex(this);
-            var uniqueUsed = new HashSet<Entity>();
+            var ctx = NewPlacementContext();
             var skipped = new Dictionary<string, int>();
             var loggedSkips = 0;
             var counts = new Dictionary<string, int>();
-            int removedEdges = 0, removedObjects = 0;
             // Large services first: a campus gets its building before a clinic on its edge takes the spot.
             foreach (var service in services.OrderByDescending(s => s.IsSite).ThenByDescending(s => ParkingGeometry.SignedArea(s.Ring)))
             {
                 var candidates = prefabsByKind.TryGetValue(service.Kind, out var c) ? c : null;
                 if (candidates == null || candidates.Count == 0)
                     continue;
-                var reason = TryPlaceService(service, candidates, streets, nets, placed, generated, uniqueUsed, out var prefab, out var footprint, out var removeEdges, out var removeObjects);
+                var prefab = PlaceOnSite(ctx, service, candidates, out var reason, out _);
                 if (prefab == Entity.Null)
                 {
                     // Counted by reason without the blocking nets (those are in the per-service line).
@@ -269,27 +275,6 @@ namespace cs2_osm_importer
                         Mod.log.Info($"Service {service.Kind} '{service.Name}' ({service.Id}) at ({ParkingGeometry.Centroid(service.Ring).x:F0}, {ParkingGeometry.Centroid(service.Ring).y:F0}): not placed, {reason}.");
                     continue;
                 }
-                if (removeEdges.Count > 0 || removeObjects.Count > 0)
-                {
-                    // The campus's own nets, lots and buildings under the new building go first.
-                    var delete = new List<Entity>(removeObjects);
-                    delete.AddRange(removeEdges);
-                    delete.AddRange(FindNodesOnlyUsedBy(removeEdges));
-                    delete = delete.Where(x => EntityManager.Exists(x) && !EntityManager.HasComponent<Deleted>(x)).Distinct().ToList();
-                    using (var array = new Unity.Collections.NativeArray<Entity>(delete.ToArray(), Unity.Collections.Allocator.Temp))
-                    {
-                        EntityManager.AddComponent<Deleted>(array);
-                        EntityManager.AddComponent<Updated>(array);
-                    }
-                    placed.RemoveAll(p => removeObjects.Contains(p.Entity));
-                    removedEdges += removeEdges.Count;
-                    removedObjects += removeObjects.Count;
-                }
-                placed.Add((footprint, Entity.Null));
-                if (EntityManager.HasComponent<UniqueObjectData>(prefab))
-                    uniqueUsed.Add(prefab);
-                var rotation = quaternion.RotateY(math.atan2(footprint.Front.x, footprint.Front.y));
-                QueueBuildingWithSubElements(prefab, Lift(footprint.Center), rotation, (int)(service.Id & 0x7fffffff), _serviceDefinitions);
                 _queuedServices++;
                 var prefabName = _prefabSystem.GetPrefabName(prefab);
                 counts[prefabName] = counts.TryGetValue(prefabName, out var k) ? k + 1 : 1;
@@ -297,7 +282,101 @@ namespace cs2_osm_importer
 
             Mod.log.Info($"Services: {_queuedServices} of {services.Count} public services placed ({string.Join(", ", counts.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}); " +
                          $"not placed: {(skipped.Count == 0 ? "none" : string.Join(", ", skipped.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}")))}; " +
-                         $"{removedEdges} campus driveway, path and lot aisle edges and {removedObjects} parking lots, garages and park buildings under them removed.");
+                         $"{ctx.RemovedEdges} campus driveway, path and lot aisle edges and {ctx.RemovedObjects} parking lots, garages and park buildings under them removed.");
+            return ctx;
+        }
+
+        /// <summary>Deletes what the planned buildings replace (one frame).</summary>
+        private void ApplyPlannedDeletes(PlacementContext ctx)
+        {
+            var delete = ctx.Deletes.Where(x => EntityManager.Exists(x) && !EntityManager.HasComponent<Deleted>(x)).Distinct().ToList();
+            if (delete.Count == 0)
+                return;
+            using (var array = new Unity.Collections.NativeArray<Entity>(delete.ToArray(), Unity.Collections.Allocator.Temp))
+            {
+                EntityManager.AddComponent<Deleted>(array);
+                EntityManager.AddComponent<Updated>(array);
+            }
+        }
+
+        /// <summary>Queues up to <paramref name="count"/> planned buildings from <paramref name="start"/>; returns the next index.</summary>
+        private int QueuePlannedBuildings(PlacementContext ctx, int start, int count, List<Entity> definitions)
+        {
+            var end = Math.Min(ctx.Buildings.Count, start + count);
+            for (var i = start; i < end; i++)
+            {
+                var b = ctx.Buildings[i];
+                QueueBuildingWithSubElements(b.Prefab, b.Position, b.Rotation, b.Seed, definitions);
+            }
+            return end;
+        }
+
+        /// <summary>What a building placement needs to know about the map, built once per placement step.</summary>
+        private sealed class PlacementContext
+        {
+            public ParkingStreetIndex Streets;
+            public ServiceNetIndex Nets;
+            // Buildings already standing (parking garages, park buildings, services, the map's own): new ones keep off them.
+            public List<(Footprint Footprint, Entity Entity)> Placed;
+            // The importer's own lots, garages and park buildings: these give way inside a site.
+            public HashSet<Entity> Generated;
+            public HashSet<Entity> UniqueUsed = new HashSet<Entity>();
+            public int RemovedEdges, RemovedObjects;
+            // The plan: what to delete, then which buildings to queue (ApplyPlannedDeletes, QueuePlannedBuildings).
+            public List<Entity> Deletes = new List<Entity>();
+            public List<(Entity Prefab, float3 Position, quaternion Rotation, int Seed)> Buildings = new List<(Entity, float3, quaternion, int)>();
+        }
+
+        private PlacementContext NewPlacementContext()
+        {
+            var ctx = new PlacementContext
+            {
+                Placed = new List<(Footprint, Entity)>(),
+                Generated = new HashSet<Entity>(_generatedParkingSurfaces.Concat(_generatedParkEntities)),
+            };
+            foreach (var e in QueryEntities(ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<ObjectTransform>(), ComponentType.ReadOnly<PrefabRef>()))
+            {
+                var prefab = EntityManager.GetComponentData<PrefabRef>(e).m_Prefab;
+                if (!EntityManager.HasComponent<ObjectGeometryData>(prefab) || EntityManager.HasComponent<Owner>(e) || EntityManager.HasComponent<Deleted>(e))
+                    continue;
+                var t = EntityManager.GetComponentData<ObjectTransform>(e);
+                var size = EntityManager.GetComponentData<ObjectGeometryData>(prefab).m_Size;
+                var front = math.mul(t.m_Rotation, new float3(0f, 0f, 1f)).xz;
+                ctx.Placed.Add((new Footprint { Center = t.m_Position.xz, Front = math.normalizesafe(front, new float2(0f, 1f)), Width = size.x, Depth = size.z }, e));
+            }
+            ctx.Streets = new ParkingStreetIndex(this);
+            ctx.Nets = new ServiceNetIndex(this);
+            return ctx;
+        }
+
+        /// <summary>
+        /// Plans the largest candidate that fits on the area (see TryPlaceService): what gives way under it goes into the
+        /// context's deletes, the building into its buildings. Entity.Null and a reason when nothing fits.
+        /// </summary>
+        private Entity PlaceOnSite(PlacementContext ctx, OsmServiceArea area, List<(Entity Prefab, float2 Size)> candidates,
+            out string reason, out Footprint footprint)
+        {
+            reason = TryPlaceService(area, candidates, ctx.Streets, ctx.Nets, ctx.Placed, ctx.Generated, ctx.UniqueUsed, out var prefab, out footprint, out var removeEdges, out var removeObjects);
+            if (prefab == Entity.Null)
+                return Entity.Null;
+            if (removeEdges.Count > 0 || removeObjects.Count > 0)
+            {
+                // The campus's own nets, lots and buildings under the new building go first.
+                ctx.Deletes.AddRange(removeObjects);
+                ctx.Deletes.AddRange(removeEdges);
+                ctx.Deletes.AddRange(FindNodesOnlyUsedBy(removeEdges));
+                // Later plans must not take these again.
+                ctx.Nets.Forget(removeEdges);
+                ctx.Placed.RemoveAll(p => removeObjects.Contains(p.Entity));
+                ctx.RemovedEdges += removeEdges.Count;
+                ctx.RemovedObjects += removeObjects.Count;
+            }
+            ctx.Placed.Add((footprint, Entity.Null));
+            if (EntityManager.HasComponent<UniqueObjectData>(prefab))
+                ctx.UniqueUsed.Add(prefab);
+            var rotation = quaternion.RotateY(math.atan2(footprint.Front.x, footprint.Front.y));
+            ctx.Buildings.Add((prefab, Lift(footprint.Center), rotation, (int)(area.Id & 0x7fffffff)));
+            return prefab;
         }
 
         /// <summary>The largest candidate that fits on a street-facing side of the service, or a reason none does.</summary>
@@ -463,6 +542,10 @@ namespace cs2_osm_importer
             private const float Cell = 32f;
             private readonly Dictionary<(int, int), List<Hit>> _cells = new Dictionary<(int, int), List<Hit>>();
             public readonly Dictionary<Entity, Hit> ByEdge = new Dictionary<Entity, Hit>();
+            private readonly HashSet<Entity> _forgotten = new HashSet<Entity>();
+
+            /// <summary>Edges planned for deletion: no longer under or near anything.</summary>
+            public void Forget(IEnumerable<Entity> edges) => _forgotten.UnionWith(edges);
 
             internal sealed class Hit
             {
@@ -522,7 +605,7 @@ namespace cs2_osm_importer
                     if (!_cells.TryGetValue((x, z), out var list))
                         continue;
                     foreach (var s in list)
-                        if (!seen.Contains(s.Edge) && ParkingGeometry.DistanceToSegment(p, s.A, s.B) - s.Half < reach)
+                        if (!seen.Contains(s.Edge) && !_forgotten.Contains(s.Edge) && ParkingGeometry.DistanceToSegment(p, s.A, s.B) - s.Half < reach)
                         {
                             seen.Add(s.Edge);
                             hits.Add(s);
@@ -541,7 +624,7 @@ namespace cs2_osm_importer
                     if (!_cells.TryGetValue(((int)math.floor(p.x / Cell), (int)math.floor(p.y / Cell)), out var list))
                         continue;
                     foreach (var s in list)
-                        if (!seen.Contains(s.Edge) && ParkingGeometry.DistanceToSegment(p, s.A, s.B) < s.Half + ServicePathClearance)
+                        if (!seen.Contains(s.Edge) && !_forgotten.Contains(s.Edge) && ParkingGeometry.DistanceToSegment(p, s.A, s.B) < s.Half + ServicePathClearance)
                         {
                             seen.Add(s.Edge);
                             hits.Add(s);

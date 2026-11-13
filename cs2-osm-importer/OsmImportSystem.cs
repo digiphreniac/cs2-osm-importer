@@ -476,6 +476,9 @@ namespace cs2_osm_importer
             objects.AddRange(TakeGeneratedParks());
             // Service buildings (with their own paths and areas).
             objects.AddRange(TakeGeneratedServices());
+            // Transformer stations; the power lines and pipes are deleted with the roads.
+            objects.AddRange(TakeGeneratedUtilityObjects());
+            _generatedEdgeEntities.UnionWith(TakeGeneratedUtilityEdges());
             // Lake water sources (the water already there drains away once its sources are gone).
             objects.AddRange(TakeGeneratedLakes());
             BuildDeleteOrder(objects, _generatedEdgeEntities);
@@ -649,6 +652,7 @@ namespace cs2_osm_importer
                 ResetZoneState();
                 ResetServiceState();
                 ResetMapTreeState();
+                ResetUtilityState();
                 ResetLakeState();
                 // Lakes start filling now and rise slowly while the roads are built.
                 ProcessLakeStep();
@@ -1012,6 +1016,13 @@ namespace cs2_osm_importer
                         return;
                     }
 
+                    // Power lines, transformer stations and water pipes, after the services (transformers keep off them).
+                    if (ProcessUtilityStep())
+                    {
+                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
                     // The map's own trees left standing in the new lakes and sea.
                     if (ProcessMapTreeStep())
                     {
@@ -1032,6 +1043,7 @@ namespace cs2_osm_importer
                         // Road and roundabout definitions the game applied but left in place (see CountUnprocessedDefinitions).
                         var cleared = DestroyProcessedDefinitions(SessionDefinitions());
                         RefreshGeneratedEdges();
+                        DrainEditorXP();
                         // Parking lot entrances split streets after the road upgrades: their new pieces and the junctions they
                         // form need the same crosswalk trim (a path join split by a lot entrance kept both crosswalks).
                         if (_activeGenerateOptions == null || _activeGenerateOptions.GenerateCrosswalks)
@@ -1805,6 +1817,7 @@ namespace cs2_osm_importer
                     _deleteCompletionPending = false;
                     _pendingDeleteEntities.Clear();
                     HasGeneratedAssets = false;
+                    DrainEditorXP();
                     Complete(LF("OsmImporter.Status.DeleteComplete", "Marked {0} edges for deletion.", _deletedEdgeCount));
                     Mod.log.Info($"{Status} Tagging took {_deleteClock.Elapsed.TotalSeconds:F1} s over {_deleteFrames} frames.");
                     return;
