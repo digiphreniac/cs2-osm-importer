@@ -77,6 +77,7 @@ namespace cs2_osm_importer
             doc.ParkingAreas.AddRange(source.ParkingAreas.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));
             doc.Parks.AddRange(source.Parks.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));
             doc.Lakes.AddRange(source.Lakes);
+            doc.WaterAreas.AddRange(source.WaterAreas);
             doc.Trenches.AddRange(source.Trenches.Where(t => inside(t.Center)));
             doc.ZoneAreas.AddRange(source.ZoneAreas);
             doc.ServiceAreas.AddRange(source.ServiceAreas.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));

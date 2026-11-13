@@ -27,6 +27,17 @@ namespace cs2_osm_importer
             return tags.TryGetValue("landuse", out var landuse) && landuse == "reservoir";
         }
 
+        /// <summary>Open water that stands where trees cannot: any natural=water (rivers and canals too) or reservoir, unless intermittent.</summary>
+        private static bool IsOpenWater(Dictionary<string, string> tags)
+        {
+            if (tags.ContainsKey("highway") || tags.ContainsKey("building") || tags.ContainsKey("leisure"))
+                return false;
+            if (tags.TryGetValue("intermittent", out var intermittent) && intermittent == "yes")
+                return false;
+            return (tags.TryGetValue("natural", out var natural) && natural == "water") ||
+                   (tags.TryGetValue("landuse", out var landuse) && landuse == "reservoir");
+        }
+
         private static bool IsWater(Dictionary<string, string> tags) =>
             (tags.TryGetValue("natural", out var natural) && (natural == "water" || natural == "wetland")) ||
             (tags.TryGetValue("water", out _) && !tags.ContainsKey("highway")) ||
@@ -115,6 +126,23 @@ namespace cs2_osm_importer
                 }
             }
 
+            void TakeWaterArea(long id, List<List<long>> rings, List<List<long>> holes)
+            {
+                var holeRings = (holes ?? new List<List<long>>()).Select(Ring).Where(h => h != null).ToList();
+                foreach (var ids in rings)
+                {
+                    var ring = Ring(ids);
+                    if (ring == null)
+                        continue;
+                    var area = new OsmLake { Id = id, AreaSquareMeters = ParkingGeometry.SignedArea(ring) };
+                    area.Ring.AddRange(ring);
+                    foreach (var h in holeRings)
+                        if (ParkingGeometry.Contains(ring, ParkingGeometry.Centroid(h)))
+                            area.Holes.Add(h);
+                    document.WaterAreas.Add(area);
+                }
+            }
+
             void Take(long id, Dictionary<string, string> tags, List<List<long>> rings, List<List<long>> holes = null)
             {
                 var isPark = tags.TryGetValue("leisure", out var leisure) && leisure == "park";
@@ -161,6 +189,8 @@ namespace cs2_osm_importer
                 Take(ReadLong(wayElement, "id"), tags, new List<List<long>> { ids });
                 if (IsLake(tags))
                     TakeLake(ReadLong(wayElement, "id"), tags, new List<List<long>> { ids }, null);
+                if (IsOpenWater(tags))
+                    TakeWaterArea(ReadLong(wayElement, "id"), new List<List<long>> { ids }, null);
                 if (IsWater(tags))
                 {
                     var w = Ring(ids);
@@ -196,6 +226,8 @@ namespace cs2_osm_importer
                     {
                         if (IsLake(tags))
                             TakeLake(ReadLong(relation, "id"), tags, AssembleRings(outerParts), AssembleRings(innerParts));
+                        if (IsOpenWater(tags))
+                            TakeWaterArea(ReadLong(relation, "id"), AssembleRings(outerParts), AssembleRings(innerParts));
                         foreach (var ids in AssembleRings(outerParts))
                         {
                             var w = Ring(ids);

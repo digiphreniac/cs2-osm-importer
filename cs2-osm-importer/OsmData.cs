@@ -162,6 +162,9 @@ namespace cs2_osm_importer
         // (see OsmParser.Zoning). Generation zones the roadside cells from them when zoning is on.
         public List<OsmZoneArea> ZoneAreas { get; } = new List<OsmZoneArea>();
         public List<OsmServiceArea> ServiceAreas { get; } = new List<OsmServiceArea>();
+        // Every natural=water area (lakes, rivers, canals, ponds) and reservoir, with its islands as holes: Generate
+        // clears the map's own trees out of them.
+        public List<OsmLake> WaterAreas { get; } = new List<OsmLake>();
     }
 
     /// <summary>The zone a piece of land implies. NoZone: land that must stay unzoned (schools, parks, rail).</summary>

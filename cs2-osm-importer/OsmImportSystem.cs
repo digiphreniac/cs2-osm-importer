@@ -648,6 +648,7 @@ namespace cs2_osm_importer
                 ResetParkState();
                 ResetZoneState();
                 ResetServiceState();
+                ResetMapTreeState();
                 ResetLakeState();
                 // Lakes start filling now and rise slowly while the roads are built.
                 ProcessLakeStep();
@@ -1008,6 +1009,13 @@ namespace cs2_osm_importer
                     if (ProcessServiceStep())
                     {
                         _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
+                    // The map's own trees left standing in the new lakes and sea.
+                    if (ProcessMapTreeStep())
+                    {
+                        _applyWaitFrames = 0;
                         return;
                     }
 

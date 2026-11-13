@@ -106,6 +106,10 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   constant-level water sources at the height of the ground just outside their OSM outline. That needs the heightmap's
   lake bed to sit below that shore (it does on Green Lake). A lake whose bed is at the same height as its shore is
   skipped, with a log line. Water bodies under 1000 m2 and rivers, streams and canals are not filled.
+- **Generate removes the map's own trees that stand in water.** A map keeps its trees when a heightmap is imported onto it,
+  so many end up in the new lakes and sea (on the Plains map with the Seattle heightmap, 84,000 of its 190,000 trees).
+  Generate deletes the map's trees inside OSM water areas (lakes, rivers, canals, reservoirs; islands kept) and on
+  ground below the sea level. Delete Generated does not bring them back.
 - **Set the heightmap and the sea level before generating.** The importer does not set the sea level; it reads the
   map's. A lake at or below it gets no water sources of its own: the sea fills it (in the Seattle heightmap, Lake
   Union, Portage Bay and the Ship Canal sit at 0 m together with Puget Sound, so they only have water once the sea
