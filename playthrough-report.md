@@ -244,6 +244,12 @@ utilities step, against 0 of 6 with the 5 m reach and the check off for the Serv
 Open: which query goes bad is still unknown (the next step would be logging the game's query list around each
 importer step, or a native-memory check on the game's jobs). (Update, 22 November: the check is on for the Services step
 again, in its current form with junction and street-end clearance, and 3 of 3 runs generated without a crash.)
+(Second update, 22 November: I read the Entities IL: the game's registered-query list only grows, so a bad entry has to be
+created or corrupted during the session, which points at native memory corruption rather than a bad query we create.
+A temporary diagnostic walked that list through reflection every frame during three more six-area runs with the garage and
+park front reach raised from 5 m to 7 m, the setting that crashed before. All three generated without a crash, the query
+count only rose from 1614 to 1626, and no entry changed state. So the crash did not reproduce and the diagnostic saw
+nothing; the diagnostic was removed again and the reach is back at 5 m. The cause is still unknown.)
 
 **A fire station beyond the map edge (fixed, checked in a fresh run: no fire station carries an icon).** The essentials step put one fire station 5 m
 past the playable edge at (199.6, -7173.1): 156 car lanes and 72 of the 104 "No Car Access" icons. Essentials spots now
