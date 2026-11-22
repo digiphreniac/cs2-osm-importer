@@ -274,6 +274,13 @@ namespace cs2_osm_importer
                 var host = buildingIndex.Find(p);
                 if (host == null)
                 {
+                    if (ServiceGroup(kind) == OsmServiceGroup.Utilities)
+                    {
+                        // Real positions matter for utilities: give the point grounds to fit its building in.
+                        var grounds = UtilityPointGrounds(kind, p);
+                        services.Add(new ServiceCandidate { Id = id, Kind = kind, Name = name, IsSite = true, Ring = grounds, Area = ParkingGeometry.SignedArea(grounds), Centroid = p });
+                        continue;
+                    }
                     pointsWithoutBuilding++;
                     continue;
                 }

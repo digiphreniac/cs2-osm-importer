@@ -651,6 +651,7 @@ namespace cs2_osm_importer
                 ResetParkState();
                 ResetZoneState();
                 ResetServiceState();
+                ResetEssentialState();
                 ResetMapTreeState();
                 ResetUtilityState();
                 ResetLakeState();
@@ -1032,6 +1033,13 @@ namespace cs2_osm_importer
 
                     // Zoning last: the roadside cells behind parking lots, parks and service buildings are blocked by then.
                     if (ProcessZoneStep())
+                    {
+                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
+                    // Essential services for the housing just zoned (water, sewage, garbage, death care, police, fire).
+                    if (ProcessEssentialsStep())
                     {
                         _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
                         return;

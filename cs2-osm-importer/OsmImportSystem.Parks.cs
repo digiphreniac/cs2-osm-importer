@@ -200,16 +200,28 @@ namespace cs2_osm_importer
             var parkTimes = new List<(double Features, double Buildings, double Trees, OsmParkArea Park)>();
             var total = System.Diagnostics.Stopwatch.StartNew();
             var sw = new System.Diagnostics.Stopwatch();
-            foreach (var park in _document.Parks)
+            var buildingLimit = _activeGenerateOptions?.MaxParkBuildings ?? -1;
+            // With a limit the biggest parks come first, so they get the buildings.
+            var parksInOrder = buildingLimit >= 0 ? _document.Parks.OrderByDescending(p => p.AreaSquareMeters).ToList() : _document.Parks;
+            var parksOverLimit = 0;
+            // With a limit every park's share is scaled down alike (at least one building), so the limit is spread
+            // over many parks instead of the biggest few taking up to ParkMaxBuildings each.
+            var wantedTotal = _document.Parks.Where(p => !p.IsStandaloneFeature).Sum(ParkBuildingBudget);
+            var limitScale = buildingLimit >= 0 && wantedTotal > 0 ? math.min(1f, buildingLimit / (float)wantedTotal) : 1f;
+            int perParkCap(OsmParkArea p) => limitScale >= 1f ? int.MaxValue : math.max(1, (int)math.ceil(ParkBuildingBudget(p) * limitScale));
+            foreach (var park in parksInOrder)
             {
                 QueueParkSurface(park.Ring);
                 _currentParkObstacles = park.Obstacles;
                 var footprints = new List<(float2 Center, float2 Front, float2 Size)>();
+                var overLimit = buildingLimit >= 0 && _queuedParkBuildings >= buildingLimit;
+                if (overLimit)
+                    parksOverLimit++;
                 sw.Restart();
-                var features = PlaceParkFeatures(park, streets, paths, footprints, ref random);
+                var features = overLimit ? 0 : PlaceParkFeatures(park, streets, paths, footprints, ref random);
                 var featureMs = sw.Elapsed.TotalMilliseconds;
                 sw.Restart();
-                var placed = features + PlaceParkBuildings(park, streets, paths, footprints, ref random, features);
+                var placed = overLimit ? 0 : features + PlaceParkBuildings(park, streets, paths, footprints, ref random, features, perParkCap(park));
                 var buildingMs = sw.Elapsed.TotalMilliseconds;
                 if (placed > 0)
                     parksWithBuildings++;
@@ -228,7 +240,9 @@ namespace cs2_osm_importer
             Mod.log.Info($"Mapped playgrounds and dog parks: {_featuresInPlace} built where mapped, {_featuresMoved} moved to the park's nearest street side " +
                          $"(average {movedAverage:F0} m, at most {_featuresMovedMax:F0} m), {_featuresSkipped} not built (no street side within {ParkFeatureMaxMove:F0} m a vanilla one fits on).");
             Mod.log.Info($"Queued {_document.Parks.Count} parks: {_queuedParkSurfaces} grass areas, {_queuedParkBuildings} park buildings in " +
-                         $"{parksWithBuildings} parks (the rest have no street side a park building fits on), {_pendingParkTrees.Count} trees in mapped woods.");
+                         $"{parksWithBuildings} parks (the rest have no street side a park building fits on" +
+                         (buildingLimit >= 0 ? $", or came after the limit of {buildingLimit} park buildings: {parksOverLimit} parks" : "") +
+                         $"), {_pendingParkTrees.Count} trees in mapped woods.");
             return true;
         }
 
@@ -250,14 +264,18 @@ namespace cs2_osm_importer
         /// Walks the outline's sides that run along a street and packs park buildings there, front on the street,
         /// inside the outline, off streets, paths and each other. The number scales with the park's area.
         /// </summary>
-        private int PlaceParkBuildings(OsmParkArea park, ParkingStreetIndex streets, ParkNetIndex paths, List<(float2 Center, float2 Front, float2 Size)> footprints, ref Unity.Mathematics.Random random, int alreadyPlaced)
+        /// <summary>Park buildings a park of this size gets: one per ParkSquareMetersPerBuilding, from 1 to ParkMaxBuildings.</summary>
+        private static int ParkBuildingBudget(OsmParkArea park) =>
+            (int)math.clamp(math.round(park.AreaSquareMeters / ParkSquareMetersPerBuilding), 1f, ParkMaxBuildings);
+
+        private int PlaceParkBuildings(OsmParkArea park, ParkingStreetIndex streets, ParkNetIndex paths, List<(float2 Center, float2 Front, float2 Size)> footprints, ref Unity.Mathematics.Random random, int alreadyPlaced, int maxBuildings = int.MaxValue)
         {
             if (_parkBuildingPrefabs.Count == 0)
                 return 0;
             // Mapped playgrounds and dog parks count towards the budget; a standalone dog park gets nothing else.
             if (park.IsStandaloneFeature)
                 return 0;
-            var budget = (int)math.clamp(math.round(park.AreaSquareMeters / ParkSquareMetersPerBuilding), 1f, ParkMaxBuildings) - alreadyPlaced;
+            var budget = math.min(ParkBuildingBudget(park), maxBuildings) - alreadyPlaced;
             if (budget <= 0)
                 return 0;
             var ring = park.Ring;
@@ -298,7 +316,7 @@ namespace cs2_osm_importer
                         var edgePoint = side.A + dir * (s + size.x * 0.5f);
                         if (streets.EntranceRoadGap(edgePoint) > ParkFrontReach)
                             continue;
-                        if (!TryFitBehindEdge(ring, edgePoint, front, size, streets, paths, footprints, out var center))
+                        if (!TryFitBehindEdge(ring, edgePoint, front, size, FrontLinks(prefab), streets, paths, footprints, out var center))
                             continue;
                         var rotation = quaternion.RotateY(math.atan2(front.x, front.y));
                         QueueBuildingWithSubElements(prefab, Lift(center), rotation, random.NextInt(), _parkDefinitions);
@@ -385,7 +403,7 @@ namespace cs2_osm_importer
                         if (streets.EntranceRoadGap(frontMiddle) > ParkFrontReach)
                             continue;
                     }
-                    if (streets.NonEntranceRoadNear(frontMiddle, 8.4f) || !FootprintFits(bounds, center, front, size, streets, paths, footprints))
+                    if (streets.NonEntranceRoadNear(frontMiddle, 8.4f) || !FrontLinksReachStreet(FrontLinks(prefab), center, front, streets) || !FootprintFits(bounds, center, front, size, streets, paths, footprints))
                         continue;
                     QueueParkFeatureBuilding(prefab, center, front, size, footprints, ref random);
                     _featuresInPlace++;
@@ -420,7 +438,7 @@ namespace cs2_osm_importer
             {
                 foreach (var (prefab, size) in bySize)
                 {
-                    if (!TryFitBehindEdge(bounds, c.Point, c.Front, size, streets, paths, footprints, out var center))
+                    if (!TryFitBehindEdge(bounds, c.Point, c.Front, size, FrontLinks(prefab), streets, paths, footprints, out var center))
                         continue;
                     QueueParkFeatureBuilding(prefab, center, c.Front, size, footprints, ref random);
                     _featuresMoved++;
@@ -448,7 +466,7 @@ namespace cs2_osm_importer
         /// footpath along it) as long as its front middle stays within the game's reach of the street, and never where
         /// a pedestrian street or highway would take the connection.
         /// </summary>
-        private static bool TryFitBehindEdge(List<float2> ring, float2 edgePoint, float2 front, float2 size, ParkingStreetIndex streets, ParkNetIndex paths, List<(float2 Center, float2 Front, float2 Size)> footprints, out float2 center)
+        private static bool TryFitBehindEdge(List<float2> ring, float2 edgePoint, float2 front, float2 size, List<float2> links, ParkingStreetIndex streets, ParkNetIndex paths, List<(float2 Center, float2 Front, float2 Size)> footprints, out float2 center)
         {
             foreach (var setback in ParkSetbacks)
             {
@@ -456,7 +474,7 @@ namespace cs2_osm_importer
                 var frontMiddle = center + front * (size.y * 0.5f);
                 if (streets.EntranceRoadGap(frontMiddle) > ParkFrontMaxReach)
                     break; // further back only gets further from the street
-                if (streets.NonEntranceRoadNear(frontMiddle, 8.4f))
+                if (streets.NonEntranceRoadNear(frontMiddle, 8.4f) || !FrontLinksReachStreet(links, center, front, streets))
                     continue;
                 if (FootprintFits(ring, center, front, size, streets, paths, footprints))
                     return true;
@@ -582,6 +600,14 @@ namespace cs2_osm_importer
                         continue;
                     var half = em.GetComponentData<NetGeometryData>(prefab).m_DefaultWidth * 0.5f;
                     var curve = em.GetComponentData<Curve>(e).m_Bezier;
+                    if (!em.HasComponent<Owner>(e) && em.HasComponent<Edge>(e))
+                    {
+                        var ends = em.GetComponentData<Edge>(e);
+                        if (em.HasBuffer<ConnectedEdge>(ends.m_Start) && em.GetBuffer<ConnectedEdge>(ends.m_Start, true).Length == 1)
+                            _freeEnds.Add(curve.a.xz);
+                        if (em.HasBuffer<ConnectedEdge>(ends.m_End) && em.GetBuffer<ConnectedEdge>(ends.m_End, true).Length == 1)
+                            _freeEnds.Add(curve.d.xz);
+                    }
                     var prev = curve.a.xz;
                     var pieces = ParkingStreetIndex.CurvePieces(curve, 4);
                     for (var i = 1; i <= pieces; i++)
@@ -599,6 +625,17 @@ namespace cs2_osm_importer
                         prev = next;
                     }
                 }
+            }
+
+            private readonly List<float2> _freeEnds = new List<float2>();
+
+            /// <summary>True when an unowned path (not a street) has a loose end within <paramref name="reach"/> of a point.</summary>
+            public bool HasFreeEndNear(float2 p, float reach)
+            {
+                foreach (var e in _freeEnds)
+                    if (math.distancesq(e, p) < reach * reach)
+                        return true;
+                return false;
             }
 
             public bool IsNear(float2 p, float clearance)

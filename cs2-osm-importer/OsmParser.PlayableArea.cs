@@ -54,6 +54,20 @@ namespace cs2_osm_importer
             return copy;
         }
 
+        /// <summary>A latitude and longitude as world x and z, by the projection every OSM node gets (see Project).</summary>
+        internal static float2 ProjectToWorld(OsmDocument document, double latitude, double longitude)
+        {
+            var x = EarthRadiusMeters * (DegreesToRadians(longitude) - DegreesToRadians(document.CenterLon)) * Math.Cos(DegreesToRadians(document.CenterLat));
+            var y = EarthRadiusMeters * (DegreesToRadians(latitude) - DegreesToRadians(document.CenterLat));
+            return new float2((float)x, (float)y);
+        }
+
+        /// <summary>
+        /// Zone cells this close to the playable edge, or beyond it, are skipped (see OsmGenerateOptions.ZoneEdgeInsetMeters).
+        /// </summary>
+        internal static bool InsidePlayableArea(float2 p, float inset) =>
+            p.x >= TerrainMinMeters + inset && p.y >= TerrainMinMeters + inset && p.x <= TerrainMaxMeters - inset && p.y <= TerrainMaxMeters - inset;
+
         /// <summary>Inside the terrain bounds grown by <paramref name="grow"/> metres (shrunk when negative).</summary>
         private static bool InsideTerrain(float2 p, float grow) =>
             p.x >= TerrainMinMeters - grow && p.y >= TerrainMinMeters - grow && p.x <= TerrainMaxMeters + grow && p.y <= TerrainMaxMeters + grow;

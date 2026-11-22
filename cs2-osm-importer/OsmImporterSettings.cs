@@ -8,13 +8,14 @@ namespace cs2_osm_importer
 {
     [FileLocation(Mod.Id)]
     [SettingsUITabOrder(SETTINGS, DEFAULTS)]
-    [SettingsUIGroupOrder(SETTINGS_INFO, DEVELOPER, DEFAULTS_INFO, DEFAULTS_IMPORT, DEFAULTS_STRUCTURAL, DEFAULTS_GENERATE, DEFAULTS_RESET)]
-    [SettingsUIShowGroupName(SETTINGS_INFO, DEVELOPER, DEFAULTS_INFO, DEFAULTS_IMPORT, DEFAULTS_STRUCTURAL, DEFAULTS_GENERATE, DEFAULTS_RESET)]
+    [SettingsUIGroupOrder(SETTINGS_INFO, PERFORMANCE, DEVELOPER, DEFAULTS_INFO, DEFAULTS_IMPORT, DEFAULTS_STRUCTURAL, DEFAULTS_GENERATE, DEFAULTS_RESET)]
+    [SettingsUIShowGroupName(SETTINGS_INFO, PERFORMANCE, DEVELOPER, DEFAULTS_INFO, DEFAULTS_IMPORT, DEFAULTS_STRUCTURAL, DEFAULTS_GENERATE, DEFAULTS_RESET)]
     public class OsmImporterSettings : ModSetting
     {
         public const string SETTINGS = "Settings";
         public const string DEFAULTS = "Defaults";
         public const string SETTINGS_INFO = "Settings info";
+        public const string PERFORMANCE = "Performance";
         public const string DEVELOPER = "Developer";
         public const string DEFAULTS_INFO = "Defaults info";
         public const string DEFAULTS_IMPORT = "Import defaults";
@@ -31,6 +32,12 @@ namespace cs2_osm_importer
         [SettingsUISection(SETTINGS, SETTINGS_INFO)]
         [SettingsUIMultilineText]
         public string SettingsDescription => string.Empty;
+
+        // The game's water pipe solver does a second pass (fluid flow: pollution carried through the pipes) on top of the
+        // supply calculation. On a city-sized network it costs 25 to 113 ms a frame with stalls of seconds; without it
+        // the cost is gone and supply is the same. Applied to a city with 50,000 or more street edges.
+        [SettingsUISection(SETTINGS, PERFORMANCE)]
+        public bool FasterWaterNetwork { get; set; } = true;
 
         [SettingsUISection(SETTINGS, DEVELOPER)]
         public bool DeveloperMode
@@ -321,6 +328,7 @@ namespace cs2_osm_importer
         public override void SetDefaults()
         {
             _developerMode = false;
+            FasterWaterNetwork = true;
             DevLoadAndGenerateInOneClick = false;
             ResetImportDefaultsValues();
             ResetStructuralDefaultsValues();

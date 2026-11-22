@@ -38,6 +38,16 @@ namespace cs2_osm_importer
                 case OsmServiceKind.PoliceStation:
                 case OsmServiceKind.Prison:
                     return OsmServiceGroup.FirePolice;
+                case OsmServiceKind.WastewaterPlant:
+                case OsmServiceKind.WaterWorks:
+                case OsmServiceKind.WaterPumpingStation:
+                case OsmServiceKind.WaterTower:
+                case OsmServiceKind.PowerPlantGas:
+                case OsmServiceKind.PowerPlantCoal:
+                case OsmServiceKind.PowerPlantNuclear:
+                case OsmServiceKind.PowerPlantSolar:
+                case OsmServiceKind.WindTurbine:
+                    return OsmServiceGroup.Utilities;
                 default:
                     return OsmServiceGroup.AdminPost;
             }
@@ -83,6 +93,8 @@ namespace cs2_osm_importer
             }
             if (amenity != null)
                 return null; // another amenity in a school-typed building (a cafe) is not the school
+            if (UtilityKindOf(tags) is OsmServiceKind utility)
+                return utility;
             if (healthcare == "hospital") return OsmServiceKind.Hospital;
             if (healthcare == "clinic") return OsmServiceKind.Clinic;
             if (tags.TryGetValue("landuse", out var landuse) && landuse == "cemetery") return OsmServiceKind.Cemetery;
@@ -95,6 +107,48 @@ namespace cs2_osm_importer
                 case "fire_station": return OsmServiceKind.FireStation;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Water, sewage and power facilities with a vanilla building: treatment plants, water works, water pumping
+        /// stations and towers, power plants by fuel, wind turbines. Pump stations that pump sewage have no vanilla
+        /// building (a sewage outlet only works on a shore) and are left out; solar panels on roofs are too many and too
+        /// small, so only solar power plants are kept.
+        /// </summary>
+        private static OsmServiceKind? UtilityKindOf(Dictionary<string, string> tags)
+        {
+            tags.TryGetValue("man_made", out var manMade);
+            switch (manMade)
+            {
+                case "wastewater_plant": return OsmServiceKind.WastewaterPlant;
+                case "water_works": return OsmServiceKind.WaterWorks;
+                case "water_tower": return OsmServiceKind.WaterTower;
+                case "pumping_station":
+                    return tags.TryGetValue("substance", out var substance) && substance == "water" ? OsmServiceKind.WaterPumpingStation : (OsmServiceKind?)null;
+            }
+            tags.TryGetValue("power", out var power);
+            if (power != "plant" && power != "generator")
+                return null;
+            if (!tags.TryGetValue(power == "plant" ? "plant:source" : "generator:source", out var source) || string.IsNullOrEmpty(source))
+                return null;
+            var sources = source.Split(';').Select(s => s.Trim().ToLowerInvariant()).ToList();
+            if (power == "generator")
+                return sources.Contains("wind") ? OsmServiceKind.WindTurbine : (OsmServiceKind?)null;
+            if (sources.Contains("nuclear")) return OsmServiceKind.PowerPlantNuclear;
+            if (sources.Contains("coal")) return OsmServiceKind.PowerPlantCoal;
+            if (sources.Contains("gas") || sources.Contains("oil") || sources.Contains("diesel")) return OsmServiceKind.PowerPlantGas;
+            if (sources.Contains("solar")) return OsmServiceKind.PowerPlantSolar;
+            return null;
+        }
+
+        /// <summary>
+        /// A utility mapped as a point outside any building has no outline: it gets a square of grounds around the point
+        /// for the vanilla building to fit into.
+        /// </summary>
+        private static List<float2> UtilityPointGrounds(OsmServiceKind kind, float2 p)
+        {
+            var half = kind == OsmServiceKind.WaterTower || kind == OsmServiceKind.WaterPumpingStation || kind == OsmServiceKind.WindTurbine ? 30f : 70f;
+            return new List<float2> { p + new float2(-half, -half), p + new float2(half, -half), p + new float2(half, half), p + new float2(-half, half) };
         }
 
         /// <summary>

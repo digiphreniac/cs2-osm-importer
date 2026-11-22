@@ -222,6 +222,7 @@ namespace cs2_osm_importer
         private void QueueParkingGarages(ParkingStreetIndex streets)
         {
             _queuedGarages = 0;
+            var paths = new ParkNetIndex(this);
             _parkingGaragePrefabs.Clear();
             foreach (var name in ParkingGaragePrefabNames)
             {
@@ -269,7 +270,8 @@ namespace cs2_osm_importer
                         {
                             var c = outside + side * (latMiddle * f) - sideFront * (size.y * 0.5f);
                             var frontMiddle = c + sideFront * (size.y * 0.5f);
-                            if (streets.EntranceRoadGap(frontMiddle) > 6f || FootprintOnStreet(streets, c, sideFront, size) || streets.NonEntranceRoadNear(frontMiddle, 8.4f))
+                            if (streets.EntranceRoadGap(frontMiddle) > 6f || FootprintOnStreet(streets, c, sideFront, size) || streets.NonEntranceRoadNear(frontMiddle, 8.4f) ||
+                                !FrontLinksReachStreet(FrontLinks(p), c, sideFront, streets, FrontLinkReach, paths))
                                 continue;
                             center = c;
                             placed = true;
@@ -653,6 +655,16 @@ namespace cs2_osm_importer
                     {
                         // Junctions and dead ends: their node area covers the nearby street, which then builds no
                         // connection lanes for a path end there.
+                        if (em.HasBuffer<ConnectedEdge>(node) && em.GetBuffer<ConnectedEdge>(node, true).Length == 2 && JoinsOtherPrefab(em, node, e, prefab))
+                        {
+                            // Where the street turns into a different kind of net, such as a cycleway, it ends as far as
+                            // a building's link is concerned (kept apart from the junctions that keep lot entrances away).
+                            var hp = em.GetComponentData<Game.Net.Node>(node).m_Position.xz;
+                            var hk = ((int)math.floor(hp.x / Cell), (int)math.floor(hp.y / Cell));
+                            if (!_streetEnds.TryGetValue(hk, out var hl))
+                                _streetEnds[hk] = hl = new List<float2>();
+                            hl.Add(hp);
+                        }
                         if (em.HasBuffer<ConnectedEdge>(node) && em.GetBuffer<ConnectedEdge>(node, true).Length != 2)
                         {
                             var np = em.GetComponentData<Game.Net.Node>(node).m_Position.xz;
@@ -881,14 +893,49 @@ namespace cs2_osm_importer
             private const float EntranceJunctionClearance = 15f;
             private readonly Dictionary<(int, int), List<float2>> _junctions = new Dictionary<(int, int), List<float2>>();
 
-            private bool NearJunction(float2 p)
+            private readonly Dictionary<(int, int), List<float2>> _streetEnds = new Dictionary<(int, int), List<float2>>();
+
+            private bool NearStreetEnd(float2 p, float clearance)
             {
-                for (var x = (int)math.floor((p.x - EntranceJunctionClearance) / Cell); x <= (int)math.floor((p.x + EntranceJunctionClearance) / Cell); x++)
-                for (var z = (int)math.floor((p.y - EntranceJunctionClearance) / Cell); z <= (int)math.floor((p.y + EntranceJunctionClearance) / Cell); z++)
+                for (var x = (int)math.floor((p.x - clearance) / Cell); x <= (int)math.floor((p.x + clearance) / Cell); x++)
+                for (var z = (int)math.floor((p.y - clearance) / Cell); z <= (int)math.floor((p.y + clearance) / Cell); z++)
+                    if (_streetEnds.TryGetValue((x, z), out var list))
+                        foreach (var j in list)
+                            if (math.distance(j, p) < clearance)
+                                return true;
+                return false;
+            }
+
+            private bool NearJunction(float2 p, float clearance = EntranceJunctionClearance)
+            {
+                for (var x = (int)math.floor((p.x - clearance) / Cell); x <= (int)math.floor((p.x + clearance) / Cell); x++)
+                for (var z = (int)math.floor((p.y - clearance) / Cell); z <= (int)math.floor((p.y + clearance) / Cell); z++)
                     if (_junctions.TryGetValue((x, z), out var list))
                         foreach (var j in list)
-                            if (math.distance(j, p) < EntranceJunctionClearance)
+                            if (math.distance(j, p) < clearance)
                                 return true;
+                return false;
+            }
+
+            // A path end this close to a junction or a dead end of a street lands in that node's area, which builds no
+            // connection lanes for it (the police station whose north entrance stood 2.5 m past the end of its street).
+            private const float LinkJunctionClearance = 5f;
+
+            /// <summary>
+            /// True when a building's road or path end at <paramref name="p"/> meets a street that takes entrances: the
+            /// street's edge is within <paramref name="reach"/> and the nearest point on it is not at a junction or a
+            /// dead end, where the game builds no connection for it (the end is handed to the node).
+            /// </summary>
+            public bool LinkMeetsStreet(float2 p, float reach)
+            {
+                foreach (var s in Near(p - 30f, p + 30f))
+                {
+                    if (s.Half <= 0f)
+                        continue;
+                    var onRoad = ParkingGeometry.ClosestOnSegment(p, s.A, s.B);
+                    if (math.distance(p, onRoad) - s.Half <= reach && !NearJunction(onRoad, LinkJunctionClearance) && !NearStreetEnd(onRoad, LinkJunctionClearance))
+                        return true;
+                }
                 return false;
             }
 
@@ -921,6 +968,14 @@ namespace cs2_osm_importer
                     if (d < bestDistance) { bestDistance = d; best = c; }
                 }
                 return best;
+            }
+
+            private static bool JoinsOtherPrefab(EntityManager em, Entity node, Entity edge, Entity prefab)
+            {
+                foreach (var ce in em.GetBuffer<ConnectedEdge>(node, true))
+                    if (ce.m_Edge != edge && em.HasComponent<PrefabRef>(ce.m_Edge) && em.GetComponentData<PrefabRef>(ce.m_Edge).m_Prefab != prefab)
+                        return true;
+                return false;
             }
 
             private static bool IsDeadEnd(EntityManager em, Entity node) =>

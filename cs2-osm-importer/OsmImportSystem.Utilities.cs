@@ -308,6 +308,12 @@ namespace cs2_osm_importer
             // Pipes: beside every street (that carries pipes) leaving the map; else from the street node nearest each side.
             _queuedPipes = 0;
             var pipedSides = new HashSet<int>();
+            var pipeLimit = _activeGenerateOptions?.MaxWaterConnections ?? -1;
+            // One candidate per street leaving the map, by map side; the pipes are then taken a side at a time so a
+            // limit spreads them round the map instead of taking the first streets found.
+            var pipeCandidates = new List<(Entity Inner, float3 InnerPos, float2 End, int Side)>[4];
+            for (var i = 0; i < 4; i++)
+                pipeCandidates[i] = new List<(Entity, float3, float2, int)>();
             foreach (var node in QueryEntities(ComponentType.ReadOnly<Game.Net.OutsideConnection>(), ComponentType.ReadOnly<Node>(), ComponentType.ReadOnly<ConnectedEdge>()))
             {
                 foreach (var ce in EntityManager.GetBuffer<ConnectedEdge>(node, true))
@@ -325,14 +331,31 @@ namespace cs2_osm_importer
                     var dir = math.normalizesafe(outerPos.xz - innerPos.xz);
                     var side = new float2(dir.y, -dir.x);
                     var end = outerPos.xz + side * PipeBesideStreetMeters;
-                    QueueUtilityChain(_pipePrefab, new List<float3> { innerPos, Lift(end) }, inner, Entity.Null);
-                    _queuedPipes++;
-                    pipedSides.Add(MapSide(outerPos.xz));
+                    var mapSide = MapSide(outerPos.xz);
+                    pipeCandidates[mapSide].Add((inner, innerPos, end, mapSide));
                     break;
                 }
             }
-            if (_queuedPipes == 0)
-                QueueSidePipes(pipedSides);
+            for (var round = 0; pipeLimit != 0; round++)
+            {
+                var any = false;
+                foreach (var sideCandidates in pipeCandidates)
+                {
+                    if (round >= sideCandidates.Count)
+                        continue;
+                    any = true;
+                    if (pipeLimit >= 0 && _queuedPipes >= pipeLimit)
+                        break;
+                    var c = sideCandidates[round];
+                    QueueUtilityChain(_pipePrefab, new List<float3> { c.InnerPos, Lift(c.End) }, c.Inner, Entity.Null);
+                    _queuedPipes++;
+                    pipedSides.Add(c.Side);
+                }
+                if (!any || (pipeLimit >= 0 && _queuedPipes >= pipeLimit))
+                    break;
+            }
+            if (_queuedPipes == 0 && pipeLimit != 0)
+                QueueSidePipes(pipedSides, pipeLimit);
 
             Mod.log.Info($"Utilities: {_document.PowerLines.Count} power lines queued as {_queuedLineCourses} courses " +
                          $"({_joinedLineEnds} ends joined to {markers.Count} transformer stations, {edgeEnds} ends at the map edge); " +
@@ -348,7 +371,7 @@ namespace cs2_osm_importer
         }
 
         /// <summary>For each map side without a pipe: a pipe from the street node nearest that side straight out past the edge.</summary>
-        private void QueueSidePipes(HashSet<int> pipedSides)
+        private void QueueSidePipes(HashSet<int> pipedSides, int pipeLimit)
         {
             var best = new (Entity Node, float3 Position, float Gap)[4];
             for (var i = 0; i < 4; i++)
@@ -370,6 +393,8 @@ namespace cs2_osm_importer
             {
                 if (pipedSides.Contains(side) || best[side].Node == Entity.Null)
                     continue;
+                if (pipeLimit >= 0 && _queuedPipes >= pipeLimit)
+                    break;
                 var p = best[side].Position;
                 var end = side switch
                 {

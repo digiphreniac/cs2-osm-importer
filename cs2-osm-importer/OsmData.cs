@@ -87,6 +87,15 @@ namespace cs2_osm_importer
         // attractiveness, maintenance) and trees in the woods mapped inside it (land value).
         public bool GenerateParks { get; set; } = true;
 
+        // At most about this many park buildings (and mapped playgrounds / dog parks) in the whole import. Every park
+        // gets its area-based share scaled down alike (at least one building), and the biggest parks are served first;
+        // parks after the limit keep their grass and trees. -1 = no limit. Every park building carries a service
+        // coverage list over the street network that the game recomputes in the background, and on a city-sized
+        // network it is long. Full Seattle (828 park buildings, 15.6 million list entries): about seven 1 s stalls in
+        // 40 s and a simulation at 51 frames a second. With 300: 110 frames a second, 26 world updates over 100 ms
+        // (none over 200 ms). With 150: 138 frames a second, none over 100 ms. With none: 188.
+        public int MaxParkBuildings { get; set; } = 150;
+
         // Fill natural=water lakes, ponds and reservoirs with water sources at their shore height (the heightmap
         // must have the lake bed below the shore).
         public bool GenerateLakes { get; set; } = true;
@@ -96,6 +105,21 @@ namespace cs2_osm_importer
         // nearby zoned frontage; without it they stay unzoned.
         public bool GenerateZoning { get; set; }
         public bool ZoneFromNeighbours { get; set; } = true;
+
+        // Cells this close to the playable map edge (or beyond it) are never zoned: houses that grow there stand where
+        // the roads are cut off, with no pavements, pipes or power (full Seattle: 273 "No Pedestrian Access" icons).
+        public float ZoneEdgeInsetMeters { get; set; } = 25f;
+
+        // Zone only inside these areas, for testing one part of a city. Empty = everywhere. Each area is
+        // "name:south,west,north,east" in degrees (name optional), areas separated by ';'. OSM has no neighbourhood
+        // outlines, only a point per neighbourhood, so an area is a rectangle you give.
+        public string ZoneOnlyAreas { get; set; } = string.Empty;
+
+        // Where OSM maps no water, sewage, garbage, death care, police or fire facility, place one of the vanilla
+        // buildings for each stretch of zoned housing (about one water tower per 2,000 citizens of zoning, one sewage
+        // plant per 15,000, a landfill, cemetery, police and fire station and clinic per few thousand), as a player would.
+        // Off by default: they are a guess from the zoning, not from OSM. Needs GenerateZoning.
+        public bool GenerateEssentials { get; set; }
 
         // Place OSM public services (schools, hospitals, fire and police stations, town halls, post offices...) as the
         // best-fitting vanilla service building, by group. Off by default: a city pays upkeep for each from the start.
@@ -108,6 +132,14 @@ namespace cs2_osm_importer
         // Electricity and water: OSM power lines (to the map edge, where the city imports power) and substations as
         // transformer stations, and water pipes from the streets to the map edge (fresh water in, sewage out).
         public bool GenerateUtilities { get; set; } = true;
+
+        // How many water pipes to the map edge GenerateUtilities builds, spread over the map sides: -1 = one beside
+        // every street that leaves the map, 0 = none (power only), n = at most n. The game's water pipe solver gets much
+        // slower with each connection on a city-sized network: on full Seattle (180,000 street edges) the solver cost
+        // the main thread under 1 ms a frame with 1 pipe (no world update over 103 ms), 8 ms with 4 (about seven
+        // 1.5 s stalls in 40 s), 244 ms with 16 and 454 ms with 56 (stalls of 10 s and more), against a simulation that
+        // ran at 46 frames a second with none.
+        public int MaxWaterConnections { get; set; } = 1;
 
         // Build only the map's starting tiles, plus the highways and railways (and with KeepArterials the primary roads)
         // across the whole map that tie them to the map edge (OsmParser.CutToStartArea).
@@ -213,6 +245,16 @@ namespace cs2_osm_importer
         Prison,
         TownHall,
         PostOffice,
+        // Utility facilities (the "Power and water" option, not "Service buildings").
+        WastewaterPlant,
+        WaterWorks,
+        WaterPumpingStation,
+        WaterTower,
+        PowerPlantGas,
+        PowerPlantCoal,
+        PowerPlantNuclear,
+        PowerPlantSolar,
+        WindTurbine,
     }
 
     internal enum OsmServiceGroup
@@ -221,6 +263,7 @@ namespace cs2_osm_importer
         Health,
         FirePolice,
         AdminPost,
+        Utilities,
     }
 
     internal sealed class OsmServiceArea

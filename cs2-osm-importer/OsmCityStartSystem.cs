@@ -1,3 +1,4 @@
+using System;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Buildings;
@@ -46,10 +47,49 @@ namespace cs2_osm_importer
         {
             base.OnGameLoadingComplete(purpose, mode);
             _framesUntilRefresh = mode == GameMode.Game && purpose == Purpose.NewGame ? RefreshDelayFrames : -1;
+            // New or loaded city: the water network setting applies to either (the game does not save the flag).
+            _framesUntilWaterFlow = mode == GameMode.Game ? WaterFlowDelayFrames : -1;
+        }
+
+        // The pipe network is built a few seconds into a city; the flag is set once the city has its street edges.
+        private const int WaterFlowDelayFrames = 120;
+        private const int FasterWaterNetworkEdges = 50000;
+        private int _framesUntilWaterFlow = -1;
+
+        private void ApplyWaterNetworkSetting()
+        {
+            try
+            {
+                var system = World.GetExistingSystemManaged<Game.Simulation.WaterPipeFlowSystem>();
+                if (system == null)
+                    return;
+                using var edges = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() }
+                }).ToEntityArray(Allocator.Temp);
+                var faster = (Mod.Settings?.FasterWaterNetwork ?? true) && edges.Length >= FasterWaterNetworkEdges;
+                if (system.fluidFlowEnabled == faster)
+                {
+                    system.fluidFlowEnabled = !faster;
+                    Mod.log.Info(faster
+                        ? $"Water network: pipe pollution flow turned off ({edges.Length} street edges): the setting Faster water network is on."
+                        : $"Water network: pipe pollution flow turned on ({edges.Length} street edges).");
+                }
+            }
+            catch (Exception ex)
+            {
+                Mod.log.Error(ex);
+            }
         }
 
         protected override void OnUpdate()
         {
+            if (_framesUntilWaterFlow >= 0 && --_framesUntilWaterFlow <= 0)
+            {
+                _framesUntilWaterFlow = -1;
+                ApplyWaterNetworkSetting();
+            }
             if (_framesUntilTramRestore >= 0 && --_framesUntilTramRestore <= 0)
             {
                 _framesUntilTramRestore = -1;
@@ -64,6 +104,11 @@ namespace cs2_osm_importer
             {
                 _framesUntilZoningAfterUnlock = -1;
                 ApplyPendingZoning();
+            }
+            if (_framesUntilAccessRecheck >= 0 && --_framesUntilAccessRecheck <= 0)
+            {
+                _framesUntilAccessRecheck = -1;
+                RecheckAccessWarnings();
             }
             if (_framesUntilRefresh < 0 || --_framesUntilRefresh > 0)
                 return;
@@ -92,6 +137,53 @@ namespace cs2_osm_importer
                 Mod.log.Info($"New city: refreshed {nodesTouched} network junctions so the game rebuilds their lanes (crosswalks were missing).");
             StartTramLaneRebuild();
             _framesUntilZoning = ZoningDelayFrames;
+            _framesUntilAccessRecheck = AccessRecheckDelayFrames;
+        }
+
+        // The junction refresh above rebuilds lanes while the game's connection check (ConnectionWarningSystem) looks at
+        // the buildings next to them, so a building can get "No Pedestrian Access" or "No Car Access" from a moment when
+        // the street's lanes were half rebuilt. The check only runs again for a building whose own lanes change, so the
+        // icon stays (a parking garage in the Seattle city carried 216 until it was marked Updated; a fresh one beside it
+        // never got one). A few seconds after the refresh, buildings that still carry such an icon are marked Updated
+        // once: a real fault comes back, a stale warning goes.
+        private const int AccessRecheckDelayFrames = 900;
+        private int _framesUntilAccessRecheck = -1;
+
+        private void RecheckAccessWarnings()
+        {
+            try
+            {
+                var prefabs = World.GetOrCreateSystemManaged<Game.Prefabs.PrefabSystem>();
+                using var buildings = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<Game.Notifications.IconElement>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Updated>() }
+                }).ToEntityArray(Allocator.Temp);
+                var touched = 0;
+                foreach (var e in buildings)
+                {
+                    var icons = EntityManager.GetBuffer<Game.Notifications.IconElement>(e, true);
+                    var stale = false;
+                    for (var i = 0; i < icons.Length && !stale; i++)
+                    {
+                        var icon = icons[i].m_Icon;
+                        if (icon == Entity.Null || !EntityManager.HasComponent<Game.Prefabs.PrefabRef>(icon))
+                            continue;
+                        var name = prefabs.GetPrefabName(EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(icon).m_Prefab);
+                        stale = name != null && name.StartsWith("No ", StringComparison.Ordinal) && name.EndsWith(" Access", StringComparison.Ordinal);
+                    }
+                    if (!stale)
+                        continue;
+                    EntityManager.AddComponent<Updated>(e);
+                    touched++;
+                }
+                if (touched > 0)
+                    Mod.log.Info($"New city: {touched} buildings with an access warning marked Updated so the game checks their connections again.");
+            }
+            catch (Exception ex)
+            {
+                Mod.log.Error(ex);
+            }
         }
 
         // Street tram edges come in from the map with lanes the game's pathfinder cannot route a tram along at some

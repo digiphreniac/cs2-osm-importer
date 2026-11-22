@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
@@ -26,6 +27,7 @@ namespace cs2_osm_importer
         /// <summary>Queues the building and its sub-nets and sub-areas in this frame; every definition is added to <paramref name="definitions"/>.</summary>
         private Entity QueueBuildingWithSubElements(Entity prefab, float3 position, quaternion rotation, int seed, List<Entity> definitions)
         {
+            position = AtFrontHeight(prefab, position, rotation);
             var editor = Game.SceneFlow.GameManager.instance != null && Game.SceneFlow.GameManager.instance.gameMode == Game.GameMode.Editor;
             var building = EntityManager.CreateEntity();
             EntityManager.AddComponentData(building, new CreationDefinition { m_Prefab = prefab, m_Flags = CreationFlags.Permanent, m_RandomSeed = seed });
@@ -51,6 +53,97 @@ namespace cs2_osm_importer
             QueueSubAreas(prefab, position, rotation, owner, editor, ref random, definitions);
             return building;
         }
+
+        /// <summary>
+        /// The building's position with its height set to the ground at the middle of its front edge. Callers put
+        /// the building on the ground under its middle, but its front faces the street, and the game joins the
+        /// building's own roads and paths to the street only when they are within a few metres of its height: on a
+        /// slope the front ends 5-10 m off, the building gets no car or pedestrian link ("No Car Access", "No
+        /// Pedestrian Access", one lane short) and the game levels the lot to the building's height from there.
+        /// Measured on a clinic at a 30 % slope: at the ground under its middle no link; 6 m higher, linked.
+        /// </summary>
+        private float3 AtFrontHeight(Entity prefab, float3 position, quaternion rotation)
+        {
+            if (!EntityManager.HasComponent<ObjectGeometryData>(prefab))
+                return position;
+            var depth = EntityManager.GetComponentData<ObjectGeometryData>(prefab).m_Size.z;
+            var front = math.mul(rotation, new float3(0f, 0f, 1f)).xz;
+            var middle = position.xz + math.normalizesafe(front, new float2(0f, 1f)) * (depth * 0.5f);
+            position.y = SampleTerrainHeight(new float3(middle.x, 0f, middle.y));
+            return position;
+        }
+
+        // How far from the street's edge a building's roads and paths may end and still meet the street (the game links
+        // within 8.4 m). Garages and park buildings use the tight one; the essential services the wide one, because a
+        // police station's entrance ends 6 m behind its front edge.
+        private const float FrontLinkReach = 5f;
+        private const float FrontLinkWideReach = 7f;
+
+        private readonly Dictionary<Entity, List<float2>> _frontLinkCache = new Dictionary<Entity, List<float2>>();
+        private int _frontLinkSession = -1;
+
+        /// <summary>
+        /// Where a building's own roads and paths end at its front, to meet the street: the loose ends of its sub-nets
+        /// that lie at the front, as (across, along the front direction) in the building's own frame. A clinic is 88 m
+        /// wide and its car entrance sits 32 m to one side of the middle: a street that ends beside the middle of
+        /// the front leaves that entrance on nothing, and the building has no car access (no lane to the street in
+        /// one or both directions, which shows as "one lane short"). Placement checks the street at every one.
+        /// </summary>
+        private List<float2> FrontLinks(Entity prefab)
+        {
+            if (_frontLinkSession != _sessionId)
+            {
+                _frontLinkCache.Clear();
+                _frontLinkSession = _sessionId;
+            }
+            if (_frontLinkCache.TryGetValue(prefab, out var cached))
+                return cached;
+            var links = new List<float2>();
+            _frontLinkCache[prefab] = links;
+            if (!EntityManager.HasBuffer<PrefabSubNet>(prefab))
+                return links;
+            var subNets = EntityManager.GetBuffer<PrefabSubNet>(prefab, true);
+            var uses = new Dictionary<int, int>();
+            for (var i = 0; i < subNets.Length; i++)
+                foreach (var index in new[] { subNets[i].m_NodeIndex.x, subNets[i].m_NodeIndex.y })
+                    if (index >= 0)
+                        uses[index] = uses.TryGetValue(index, out var n) ? n + 1 : 1;
+            var ends = new List<float3>();
+            for (var i = 0; i < subNets.Length; i++)
+            {
+                if (subNets[i].m_NodeIndex.x < 0 || uses[subNets[i].m_NodeIndex.x] == 1)
+                    ends.Add(subNets[i].m_Curve.a);
+                if (subNets[i].m_NodeIndex.y < 0 || uses[subNets[i].m_NodeIndex.y] == 1)
+                    ends.Add(subNets[i].m_Curve.d);
+            }
+            if (ends.Count == 0)
+                return links;
+            // Ends within 8 m of the building's front edge (a police station has a car entrance 3.4 m behind its
+            // frontmost end); ends deeper inside are dead ends of the lot's own roads.
+            var halfDepth = EntityManager.HasComponent<ObjectGeometryData>(prefab) ? EntityManager.GetComponentData<ObjectGeometryData>(prefab).m_Size.z * 0.5f : ends.Max(e => e.z);
+            foreach (var e in ends)
+                if (e.z > 0f && e.z >= halfDepth - 8f)
+                    links.Add(new float2(e.x, e.z));
+            return links;
+        }
+
+        /// <summary>True when every front link of a building at <paramref name="center"/>, facing <paramref name="front"/>, lies by a street that takes entrances.</summary>
+        private static bool FrontLinksReachStreet(List<float2> links, float2 center, float2 front, ParkingStreetIndex streets, float reach = FrontLinkReach, ParkNetIndex paths = null)
+        {
+            var side = new float2(front.y, -front.x);
+            foreach (var link in links)
+            {
+                var world = center + side * link.x + front * link.y;
+                // The street must be there, not at a junction or past the end of a street, and no footpath may end by
+                // the link: the game joins it to that path's end instead of the street (a garage whose fourth
+                // entrance ramp hung on a footpath, its upper floors reachable by no car).
+                if (!streets.LinkMeetsStreet(world, reach) || (paths != null && paths.HasFreeEndNear(world, FootpathEndReach)))
+                    return false;
+            }
+            return true;
+        }
+
+        private const float FootpathEndReach = 4f;
 
         private void QueueSubNets(Entity prefab, float3 position, quaternion rotation, OwnerDefinition owner, bool editor, ref Unity.Mathematics.Random random, List<Entity> definitions)
         {

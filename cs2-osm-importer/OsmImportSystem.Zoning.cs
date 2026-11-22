@@ -36,6 +36,37 @@ namespace cs2_osm_importer
 
         private ZoneStep _zoneStep = ZoneStep.NotStarted;
         private int _zoneSettleFrames;
+        // The columns this generation zoned (for the essential services that follow: where the housing is).
+        private List<ZoneColumnRecord> _zonedColumns = new List<ZoneColumnRecord>();
+
+        /// <summary>"name:south,west,north,east;..." in degrees as world rectangles; null when no area is given.</summary>
+        private static List<(string Name, float2 Min, float2 Max)> ParseZoneAreas(string spec, OsmDocument document)
+        {
+            if (string.IsNullOrWhiteSpace(spec) || document == null)
+                return null;
+            var result = new List<(string, float2, float2)>();
+            foreach (var part in spec.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var name = string.Empty;
+                var numbers = part;
+                var colon = part.IndexOf(':');
+                if (colon >= 0)
+                {
+                    name = part.Substring(0, colon).Trim();
+                    numbers = part.Substring(colon + 1);
+                }
+                var v = numbers.Split(',').Select(s => double.TryParse(s.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : double.NaN).ToArray();
+                if (v.Length != 4 || v.Any(double.IsNaN))
+                {
+                    Mod.log.Warn($"Zoning: area '{part}' is not south,west,north,east in degrees; ignored.");
+                    continue;
+                }
+                var a = OsmParser.ProjectToWorld(document, v[0], v[1]);
+                var b = OsmParser.ProjectToWorld(document, v[2], v[3]);
+                result.Add((name, math.min(a, b), math.max(a, b)));
+            }
+            return result.Count == 0 ? null : result;
+        }
 
         private void ResetZoneState()
         {
@@ -102,6 +133,12 @@ namespace cs2_osm_importer
 
             using var blocks = ZoneCells.QueryBlocks(EntityManager);
 
+            // Columns near or beyond the playable edge, and (when asked) outside the chosen areas, stay unzoned.
+            var options = _activeGenerateOptions;
+            var edgeInset = options?.ZoneEdgeInsetMeters ?? 25f;
+            var areas = ParseZoneAreas(options?.ZoneOnlyAreas, _document);
+            int skippedEdge = 0, skippedOutsideAreas = 0;
+
             // 1. Each column's zone from the building (or land-use area) behind its frontage.
             var columns = new List<ZoneColumn>();
             foreach (var entity in blocks)
@@ -111,7 +148,18 @@ namespace cs2_osm_importer
                 var right = new float2(block.m_Direction.y, -block.m_Direction.x);
                 for (var x = 0; x < block.m_Size.x; x++)
                 {
-                    var column = new ZoneColumn { Block = entity, X = x, Front = ZoneUtils.GetCellPosition(block, new int2(x, 0)).xz };
+                    var front = ZoneUtils.GetCellPosition(block, new int2(x, 0)).xz;
+                    if (!OsmParser.InsidePlayableArea(front, edgeInset))
+                    {
+                        skippedEdge++;
+                        continue;
+                    }
+                    if (areas != null && !areas.Any(a => front.x >= a.Min.x && front.x <= a.Max.x && front.y >= a.Min.y && front.y <= a.Max.y))
+                    {
+                        skippedOutsideAreas++;
+                        continue;
+                    }
+                    var column = new ZoneColumn { Block = entity, X = x, Front = front };
                     for (var y = 0; y < block.m_Size.y; y++)
                     {
                         var cell = cells[y * block.m_Size.x + x];
@@ -194,6 +242,7 @@ namespace cs2_osm_importer
                 ? columns.Where(c => c.Kind != null && c.Kind != OsmZoneKind.NoZone)
                     .Select(c => new ZoneColumnRecord { Front = c.Front, Kind = c.Kind.Value, Depth = (byte)c.Depth }).ToList()
                 : columns.Select(c => new ZoneColumnRecord { Front = c.Front, Kind = OsmZoneKind.NoZone, Depth = (byte)c.Depth }).ToList();
+            _zonedColumns = zone ? records : new List<ZoneColumnRecord>();
             var zoneTypes = ZoneCells.ResolveZoneTypes(EntityManager, _prefabSystem);
             var zonedCells = ZoneCells.Apply(EntityManager, blocks, records, zoneTypes, out _, out var blocksTouched);
             string file;
@@ -201,6 +250,8 @@ namespace cs2_osm_importer
             catch (Exception ex) { file = "(not saved: " + ex.Message + ")"; }
 
             var known = columns.Count(c => c.Kind != null && !c.FromNeighbours);
+            Mod.log.Info($"Zoning: skipped {skippedEdge} columns within {edgeInset:F0} m of the playable edge" +
+                         (areas != null ? $" and {skippedOutsideAreas} outside the {areas.Count} chosen areas" : string.Empty) + ".");
             Mod.log.Info($"Zoning: {blocks.Length} zone blocks, {columns.Count} columns of open frontage: {known} from OSM, {filled} from neighbours, " +
                          $"{columns.Count(c => c.Kind == null)} left unzoned, {columns.Count(c => c.Kind == OsmZoneKind.NoZone)} on land that stays unzoned. " +
                          $"{zonedCells.Values.Sum()} cells zoned in {blocksTouched} blocks (" +

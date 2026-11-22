@@ -65,6 +65,12 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   on the zones as demand allows. Map tiles the city has not bought block zoning, so only the starting tiles are zoned,
   unless the map was generated with **Unlock all tiles** (on by default: every city on the map then unlocks all tiles and
   is zoned whole; untick it to buy tiles as usual).
+  Cells within 25 m of the playable map edge, or beyond it, are never zoned (generate option `ZoneEdgeInsetMeters`):
+  houses that grew there stood where the streets are cut off, with no pavements, pipes or power (273 "No Pedestrian
+  Access" icons on full Seattle). The option `ZoneOnlyAreas` zones only inside given rectangles, for testing one part
+  of a city: `name:south,west,north,east` in degrees, areas separated by `;` (OSM has no neighbourhood outlines, only a
+  point per neighbourhood). With six rectangles round Downtown, South Lake Union, Westlake, Queen Anne, Capitol Hill
+  and Beacon Hill, full Seattle zones 34,489 columns (92,797 cells) instead of over 500,000.
 - **Only some public services get a building.** With **Service buildings** ticked (off by default), Generate places
   OSM schools, colleges and universities, hospitals and clinics, cemeteries, fire and police stations, prisons, town
   halls and post offices as the largest vanilla service building of their kind that fits, front on a street. Each
@@ -76,16 +82,64 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   log line: on full Seattle 97 of 330 services are placed, and a hospital campus often gets a clinic. CS2 has no
   library, kindergarten or courthouse building, so those are not placed. A city started on the map pays upkeep for
   each building from the start; they work like built ones (staff, students, patients) but count towards no milestone,
-  and they cannot be moved (bulldozing works).
+  and they cannot be moved (bulldozing works). Every placed building is set at the ground height of its front, not of its middle: on a slope the game links a
+  building to a street only when they are within a few metres of the same height, and a building without that link
+  shows "No Car Access" or "No Pedestrian Access". Garages, park buildings, the OSM-sited services and the essential
+  services also go only where their own roads and paths reach the street along the whole front (a clinic's car entrance
+  sits 32 m to one side of its middle), clear of junctions and street ends (garages and park buildings also clear of
+  footpath ends).
 - **Power and water come in from outside the map.** With **Power and water** ticked (on by default), Generate builds
   the OSM transmission lines (power=line as high-voltage lines, power=cable as ground cables) and a transformer station
   at each substation a line reaches; the lines that leave the map end past its edge, where the city imports power (on
   full Seattle: 100 km of line, 10 imports, 8 transformer stations). CS2 streets carry the low voltage and the water
   and sewage pipes themselves, and OSM barely maps distribution lines or mains, so neither is imported: a water pipe
-  runs from each street that leaves the map out past the edge instead (56 on full Seattle), for fresh water in and
-  sewage out. A transformer station that does not fit at its substation is left out; lines ending there meet at the
+  runs from a street that leaves the map out past the edge instead, for fresh water in and sewage out. Only 1 is
+  built by default (the generate option `MaxWaterConnections`; more are spread round the map sides, -1 builds one
+  beside every street that leaves the map, 56 on full Seattle, 0 none). The game's water pipe solver gets much slower
+  with each connection on a city-sized network: on full Seattle 1 pipe left the simulation at about 47 frames a second,
+  4 pipes caused about seven 1.5 s stalls in 40 s, 16 cost the main thread 244 ms a frame and 56 cost 454 ms with
+  stalls of 10 s and more.
+  A transformer station that does not fit at its substation is left out; lines ending there meet at the
   substation so power still passes on. A substation no mapped line reaches gets no station (Seattle's downtown
-  feeders are underground and unmapped). In a full-Seattle city 96% of buildings had power and 97% water.
+  feeders are underground and unmapped). In a full-Seattle city built with 56 water pipes, 96% of buildings had power
+  and 97% water. A pipe from the map edge supplies little by itself: with 1 pipe and no local source, a city five
+  minutes old (210 buildings) had its water network in one piece and no pipe at capacity, yet only about 2,200 units
+  reached the buildings nearest the pipe, and homes showed "not enough water" and "backed up sewer". More pipes help
+  coverage but cost frame time on a grown, zoned city (measured at about 5 minutes, 30 s profile): 1 pipe supplied
+  87 of 165 buildings (22 frames a second), 4 pipes 137 of 150 (14 fps, two stalls over 1 s), 8 pipes 64 of 70
+  (1.6 fps, 10 s stalls), 16 pipes 70 of 76 (2.8 fps). So the default stays at 1. A local water source does far more:
+  each vanilla water pumping station or tower adds 15,000 units of capacity inside the city, and the two OSM water
+  towers placed on full Seattle raised what 1 pipe delivered from about 2,200 to about 17,000 units.
+  **Essential services** (generate option `GenerateEssentials`, off by default, needs Zoning): where OSM maps few of
+  them, Generate places water towers (30,000 units each, no water source needed: the pumping station draws surface
+  water and delivers nothing away from a shore), sewage plants, landfills, cemeteries and police and fire stations and
+  clinics for the housing the zoning made room for, about one tower per 2,000 citizens of zoning, one plant per 15,000 and
+  one of each other building per 3,000-8,000, by the same placement rules as the OSM services (a spot near the wanted one,
+  on a street, nothing in the way, at least 120 m inside the map edge). On the six areas of full Seattle it placed 149 of
+  184 (73 towers, 14 plants, 13 cemeteries, 26 clinics, 19 police stations, a landfill; no room for 35, most of them
+  fire stations and landfills). A city played to 5,000 citizens on it needed no hand-placed building: 20 water and 27 sewage
+  notifications at 5,083 citizens, against about 100 and 40 at 5,400 citizens with the 10 sewage plants and 48 pumps
+  placed by hand in the first playthrough.
+  Water, sewage and power facilities that OSM maps (water towers, water works, water pumping stations, wastewater
+  plants, power plants by fuel, wind turbines) are placed as vanilla buildings by the same rules as the public services
+  below, with this option, not **Service buildings**. A point with no building around it gets 60 m (or 140 m) grounds. On
+  full Seattle 2 of 18 are placed (two water towers, which the game builds as pumping stations): the mapped ones are small sewer pump stations, siphons and
+  overflow structures in dense blocks, and the vanilla treatment plant (96 x 80 m) and power plants do not fit between the
+  streets there. Pump stations that pump sewage and rooftop solar panels are not placed.
+- **Faster water network.** The game's water pipes run a second calculation (pollution carried through the pipes) on
+  top of the supply. On a city-sized network it cost 25 ms a frame (1 s worst) with only the OSM sources and 113 ms (3.9 s
+  worst) with 13 sources; with it off the cost is gone, render 11.9 -> 18 fps and simulation 50 -> 76 frames a second in
+  the same city, and supply works as before. The mod setting **Faster water network** (Settings > Performance, on by
+  default) turns it off in any city with 50,000 or more street edges, new or loaded (the game does not save the flag).
+  Pollution in the pipes was not tested with it off.
+- **Only about 150 park buildings are built.** Every park keeps its grass and trees, but the vanilla park buildings
+  (the ones that give leisure and attractiveness) are limited by the generate option `MaxParkBuildings` (default 150,
+  -1 = no limit). Each park building carries a service coverage list over the street network that the game recomputes
+  in the background; on full Seattle the 828 buildings an unlimited import builds (15.6 million list entries) cost about
+  seven 1 s stalls in 40 s and a simulation at 51 frames a second, 300 gave 110 frames a second with brief hitches, and
+  150 gave 137 frames a second with no update over 100 ms (188 with none). Each park's share (one building per 6000 m²,
+  at most 12) is scaled down alike with at least one, and the biggest parks are served first: on full Seattle 150
+  buildings stand in 104 of 481 parks.
 - **The import is cut at the edge of the playable area.** OSM extracts hold whole ways, which run past the 14.3 km square
   the game builds on. Ways are clipped at its edge: motorways, trunk, primary, secondary and tertiary roads and railways
   end just past it, where the game makes each an outside connection (on full Seattle: I-5, I-90, SR 520, SR 99 and about

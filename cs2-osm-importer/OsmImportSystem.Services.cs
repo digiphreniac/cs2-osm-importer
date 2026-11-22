@@ -55,6 +55,16 @@ namespace cs2_osm_importer
             [OsmServiceKind.Prison] = new[] { "Prison01" },
             [OsmServiceKind.TownHall] = new[] { "CityHall01" },
             [OsmServiceKind.PostOffice] = new[] { "PostOffice01", "PostOffice02" },
+            // Utility facilities (the "Power and water" option).
+            [OsmServiceKind.WastewaterPlant] = new[] { "WastewaterTreatmentPlant01" },
+            [OsmServiceKind.WaterWorks] = new[] { "WaterPumpingStation01" },
+            [OsmServiceKind.WaterPumpingStation] = new[] { "WaterPumpingStation01" },
+            [OsmServiceKind.WaterTower] = new[] { "WaterTower01", "WaterTower02", "WaterTower03" },
+            [OsmServiceKind.PowerPlantGas] = new[] { "GasPowerPlant01" },
+            [OsmServiceKind.PowerPlantCoal] = new[] { "CoalPowerPlant01", "SmallCoalPowerPlant01" },
+            [OsmServiceKind.PowerPlantNuclear] = new[] { "NuclearPowerPlant01" },
+            [OsmServiceKind.PowerPlantSolar] = new[] { "SolarPowerStation01" },
+            [OsmServiceKind.WindTurbine] = new[] { "WindTurbine01", "WindTurbine02", "WindTurbine03" },
         };
 
         // The front edge may stand this far outside a site's outline (the sidewalk between the grounds and the street).
@@ -65,6 +75,11 @@ namespace cs2_osm_importer
         private const float ServicePathClearance = 0.5f;
         // The front edge's middle must be this close to a street that takes an entrance.
         private const float ServiceEntranceGap = 6f;
+
+        // How far a utility building's centre may stand from its mapped position: small ones (towers, pumps, turbines)
+        // and big ones (plants).
+        private static float UtilityMaxMove(OsmServiceKind kind) =>
+            kind == OsmServiceKind.WaterTower || kind == OsmServiceKind.WaterPumpingStation || kind == OsmServiceKind.WindTurbine ? 50f : 90f;
 
         private ServiceStep _serviceStep = ServiceStep.NotStarted;
         private int _serviceWaitFrames, _serviceSettleFrames;
@@ -92,6 +107,11 @@ namespace cs2_osm_importer
         private bool ServiceGroupSelected(OsmServiceGroup group)
         {
             var o = _activeGenerateOptions;
+            // Water, sewage and power facilities come with "Power and water"; the rest with "Service buildings".
+            if (group == OsmServiceGroup.Utilities)
+                return o.GenerateUtilities;
+            if (!o.GenerateServices)
+                return false;
             switch (group)
             {
                 case OsmServiceGroup.Education: return o.ServicesEducation;
@@ -110,7 +130,8 @@ namespace cs2_osm_importer
                 {
                     case ServiceStep.NotStarted:
                         _serviceStep = ServiceStep.Done;
-                        if (!(_activeGenerateOptions?.GenerateServices ?? false) || _document == null || _document.ServiceAreas.Count == 0)
+                        if (!((_activeGenerateOptions?.GenerateServices ?? false) || (_activeGenerateOptions?.GenerateUtilities ?? false)) ||
+                            _document == null || _document.ServiceAreas.Count == 0)
                             return false;
                         var services = _document.ServiceAreas.Where(s => ServiceGroupSelected(OsmParser.ServiceGroup(s.Kind))).ToList();
                         if (services.Count == 0)
@@ -441,6 +462,11 @@ namespace cs2_osm_importer
                             Fail(2, "no usable street entrance");
                             continue;
                         }
+                        if (!FrontLinksReachStreet(FrontLinks(prefabEntity), fp.Center, front, streets, FrontLinkWideReach))
+                        {
+                            Fail(2, "its roads and paths would not reach the street");
+                            continue;
+                        }
                         // A pedestrian street or highway within the game's 8.4 m connection reach of the front would take the
                         // building's link instead of the street: only a campus driveway there may stay, and it goes.
                         var linkRivals = new List<ServiceNetIndex.Hit>();
@@ -469,7 +495,18 @@ namespace cs2_osm_importer
                             Fail(4, "another building stands in the way");
                             continue;
                         }
-                        if (service.IsSite)
+                        if (OsmParser.ServiceGroup(service.Kind) == OsmServiceGroup.Utilities)
+                        {
+                            // A water tower, pump or plant belongs where the map has it: close to that position, not
+                            // necessarily covering the mapped building (a tower is a few metres, the vanilla one 16 m)
+                            // or inside grounds that were never mapped.
+                            if (math.distance(fp.Center, centroid) > UtilityMaxMove(service.Kind))
+                            {
+                                Fail(5, "too far from the mapped position");
+                                continue;
+                            }
+                        }
+                        else if (service.IsSite)
                         {
                             if (fp.Samples(8f, 0f).Any(s => !ParkingGeometry.Contains(service.Ring, s.P) &&
                                                             ParkingGeometry.DistanceToRing(service.Ring, s.P) > (s.Front >= 0.99f ? ServiceSiteFrontReach : ServiceSiteSlack)))
