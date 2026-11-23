@@ -448,7 +448,16 @@ namespace cs2_osm_importer
                     }
                     foreach (var road in along)
                     {
-                        road.TramStretches.Add((ProjectOnWay(road, pts[i - 1]).xz, ProjectOnWay(road, pts[i]).xz));
+                        // A point matched to this street (OnRoad follows the street's direction) keeps that match: the
+                        // nearest point can be a different one at a junction, and the track piece that leaves the street
+                        // there is joined at the match, so the street's track must start at the same place. (One run
+                        // started at the junction while the piece joined 6 m beyond it: a spur of track ending in the
+                        // junction, "Track Not Connected".)
+                        float2 At(int k) => road == roadAt[k] ? proj[k].xz : ProjectOnWay(road, pts[k]).xz;
+                        var from = At(i - 1);
+                        var to = At(i);
+                        if (math.distance(from, to) > 0.01f)
+                            road.TramStretches.Add((from, to));
                         roadsWithTrams.Add(road);
                     }
                 }

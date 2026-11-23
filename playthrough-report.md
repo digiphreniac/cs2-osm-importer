@@ -359,3 +359,18 @@ cluster is gone), nothing else changed. Left: the three line breaks near (-1676,
 (the street run stops at a junction with a pair of turn curves through the next node; the next street edge carries no track) and at
 (-220, -2245) on the First Hill line; not traced further.
 
+
+**The three line breaks traced: one fixed, two left (23 November).** The parser bench (`agent-bridge/parser-bench`) only simplifies road points
+and checks heights when run with `--terrain`; without it the tram matching differs, so use it for tram checks.
+(1) (-1676, 740): `MergeStreetTrams` matched a tram point to a street in the street's direction (`OnRoad`, which also sets where the
+right-of-way piece joins the street) but recorded the street's track stretch from the nearest point on the street (`ProjectOnWay`), which at
+this junction was the junction itself. The street carried track from the junction while the piece joined 6 m further on: a spur ending in
+the junction. The stretch now starts at the same match the piece joins at, and zero-length stretches are no longer recorded. Fixed: "Track Not
+Connected" 28 -> 26, nothing new.
+(2) (-1883, 712): the Terry Avenue street run reaches the junction with Valley Street and the right-of-way track starts there, heading
+east: a 90 degree turn inside a five-way junction, which the game does not link. Needs a turn curve from a street onto a right-of-way
+track (`BuildTramTurn` only does street to street). Not done.
+(3) (-220, -2245): a tram point between the two one-way carriageways of South Jackson Street was matched to the other carriageway, so the
+westbound one lost 13 m of track before the junction. Extending such stretches to the junction (11 places) put the track there, but the
+carriageway turns 60 degrees at a vertex 6 m before the junction, the two track edges meet at that corner and the game does not link
+them: same icon, so the extension was taken out again. Fixing it needs the corner smoothed in the road itself.
