@@ -2371,15 +2371,26 @@ namespace cs2_osm_importer
         // An edge carries the tram when its middle lies on one of the way's tram stretches.
         private const float TramStretchMeters = 3f;
 
+        // An edge whose middle lies past a stretch's end by more than this share of its own length is not on the stretch: the
+        // sliver left between a turn curve's end and the junction (1.3 m long, its middle 0.65 m past the stretch's end, inside the
+        // 3 m reach) took tram tracks that led nowhere, and the game flagged them "Track Not Connected".
+        private const float TramStretchOvershootShare = 0.25f;
+
         private static bool OnTramStretch(OsmWay way, Colossal.Mathematics.Bezier4x3 curve)
         {
             var mid = Colossal.Mathematics.MathUtils.Position(curve, 0.5f).xz;
+            var length = Colossal.Mathematics.MathUtils.Length(curve.xz);
             foreach (var (a, b) in way.TramStretches)
             {
                 var ab = b - a;
                 var len2 = math.lengthsq(ab);
-                var t = len2 > 1e-6f ? math.saturate(math.dot(mid - a, ab) / len2) : 0f;
-                if (math.distance(a + ab * t, mid) <= TramStretchMeters)
+                var raw = len2 > 1e-6f ? math.dot(mid - a, ab) / len2 : 0f;
+                var t = math.saturate(raw);
+                if (math.distance(a + ab * t, mid) > TramStretchMeters)
+                    continue;
+                // Beyond the stretch's end along its line: only a small overhang counts.
+                var overshoot = (raw < 0f ? -raw : raw > 1f ? raw - 1f : 0f) * math.sqrt(len2);
+                if (overshoot <= length * TramStretchOvershootShare)
                     return true;
             }
             return false;

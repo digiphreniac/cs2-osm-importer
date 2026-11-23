@@ -345,3 +345,17 @@ test scripts now save the map, restart the game and start the city from the main
 Left: "Track Not Connected" (30: street tram lanes, 15 pairs, central-west) and "Powerline Not Connected" (17: 15 high-voltage line
 pieces, a ground cable and a transformer station, mid-map).
 
+**"Track Not Connected" on the street trams: 13 clusters, 9 of them real line ends, one fixed (23 November).** The 30 icons sit on tram
+lanes (the game raises it for any tram-capable lane end with no lane to continue on) in 13 clusters of 2-5 icons. Matching them to
+the OSM tram ways (railway=tram, 32 ways, 9 free ends): nine clusters are within 1-63 m of a real end of a way (the Westlake terminus
+of the South Lake Union line, the Capitol Hill and Pioneer Square ends of the First Hill line, and the dead-end yard tracks of both
+maintenance spurs), so the game is right that the track stops there and nothing is to fix in the import. The other four are on the
+line itself (2-34 m from the OSM way): breaks in a continuous line, at junctions where the street edges before and after do not both
+carry the track. One was a street sliver: a turn curve leaves 1.3 m of street between its end and the junction, and
+`OnTramStretch` gave that edge tram tracks because its middle lay 0.65 m past the stretch's end, inside the 3 m reach, so the track
+led into the junction and stopped. An edge now counts only when its middle is no further beyond a stretch's end than a quarter of its
+own length (`TramStretchOvershootShare`). Same import, six areas: tram edges 343 -> 341, "Track Not Connected" 30 -> 28 (the sliver's
+cluster is gone), nothing else changed. Left: the three line breaks near (-1676, 740) and (-1883, 712) on the South Lake Union line
+(the street run stops at a junction with a pair of turn curves through the next node; the next street edge carries no track) and at
+(-220, -2245) on the First Hill line; not traced further.
+
