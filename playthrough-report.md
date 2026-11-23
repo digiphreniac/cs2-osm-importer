@@ -272,9 +272,9 @@ isolated pieces 1-3 km from anything), 2 are two ends 26 m apart and one is 15 m
 cable ending in a substation. `TidyPowerLines` (OsmParser.Power.cs) now joins a free end to a point of another line of the same kind within
 30 m (5 ends) and cuts every remaining dead end back to the last point where lines meet or a substation (within 30 m) or the map edge,
 repeating until nothing changes (6.2 km of 94 km dropped; they carried power to nothing). The log line reports the free ends left (0 offline).
-Same six-area import (first version, which cut back in one pass only): "Powerline Not Connected" 17 -> 2, no new icons of another kind
+First six-area import (first version, which cut back in one pass only): "Powerline Not Connected" 17 -> 2, no new icons of another kind
 that I could tie to it, the transformer icon gone. One of the two was a bug in that first pass (a piece cut back after its neighbour was
-checked left the neighbour's end free); fixed by repeating, checked offline only (0 free ends), not re-imported. The other is the ground cable
+checked left the neighbour's end free); fixed by repeating, checked offline (0 free ends) and in a second six-area import: 17 -> 1 (369 icons in the city, 383 before). The one left is the ground cable
 ending in the transformer-less substation at (-189, -6485): a cable and an overhead line meeting there did not join. Not fixed.
 
 ## Not verified
