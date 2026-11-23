@@ -752,7 +752,7 @@ namespace cs2_osm_importer
             /// (De-duplicating with a new HashSet per call made park building placement take 12 s on a fifth of
             /// Seattle: it runs thousands of these queries per park.)
             /// </summary>
-            private IEnumerable<(float2 A, float2 B, float Half)> Near(float2 min, float2 max)
+            public IEnumerable<(float2 A, float2 B, float Half)> Near(float2 min, float2 max)
             {
                 for (var x = (int)math.floor(min.x / Cell); x <= (int)math.floor(max.x / Cell); x++)
                 for (var z = (int)math.floor(min.y / Cell); z <= (int)math.floor(max.y / Cell); z++)

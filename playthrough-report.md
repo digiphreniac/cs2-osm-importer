@@ -325,3 +325,23 @@ in place with the bridge's `rebuild_building` made the game exit without a log, 
 deletes CityPark and PocketPark buildings that still carry "No Pedestrian Access" 900 frames after the re-check
 (`RemoveUnreachableParkBuildings`). On the saved six-area city it removed exactly the three, the game kept running, and
 no building carries an access icon (14 PocketPark01 left).
+
+**"Pipeline Not Connected": 12 water towers with no street, fixed (23 November).** The 13 icons were 12 water towers and one
+street. All 12 towers were essentials (the step that sizes water towers to the zoned housing) and had no road link, so their
+pipe marker node (a single node in front of the building) joined no street. Logging each tower's plan (position, front, gap to
+the nearest street, edges deleted for it) and matching it to the loose ones in the city showed two causes. Nine had the street
+they faced removed: an alley or driveway under the footprint (the placement deletes "minor" nets under a building on a site, and
+the street index counts an alley as an entrance street), a stub chain, or an edge deleted for a building planned just before (the
+index was not updated for earlier plans). Two small towers stood 4 m from a wide street with their front facing along it, not
+towards it, and the game links no road to that. One more shared a street with a tower that took it away. Fixes in
+`TryPlaceService`: a candidate is rejected when no entrance street within 6 m of the front middle would remain once its deletions
+are counted (`ServiceNetIndex.Hit.Street`), and when the nearest street is not within 60 degrees of the front direction
+(`StreetFacesFront`). Same import, six areas: towers with a pipeline icon 12 -> 0, buildings without a road link at city start
+32 -> 21, "Pipeline Not Connected" 13 -> 1 (the one left is a street), icons in the city 199 -> 151, no access icon anywhere.
+Services placed 97 of 348 (unchanged), essentials 141 of 184 (142 before; one police station fewer).
+Also found: `play_map` started the city in the editor's process and the game exited within seconds of the city start, twice (the
+full Seattle city after the editor's memory use). The same map started with `new_game` in a fresh process runs fine, so the
+test scripts now save the map, restart the game and start the city from the main menu.
+Left: "Track Not Connected" (30: street tram lanes, 15 pairs, central-west) and "Powerline Not Connected" (17: 15 high-voltage line
+pieces, a ground cable and a transformer station, mid-map).
+

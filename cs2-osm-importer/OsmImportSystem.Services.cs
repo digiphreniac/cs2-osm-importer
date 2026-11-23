@@ -400,6 +400,25 @@ namespace cs2_osm_importer
             return prefab;
         }
 
+        /// <summary>True when the nearest street that takes entrances is in front of a front edge (within 60 degrees of the front direction), or the front middle already touches it.</summary>
+        private static bool StreetFacesFront(ParkingStreetIndex streets, float2 frontMiddle, float2 front)
+        {
+            foreach (var s in streets.Near(frontMiddle - (ServiceEntranceGap + 12f), frontMiddle + (ServiceEntranceGap + 12f)))
+            {
+                if (s.Half <= 0f)
+                    continue;
+                var gap = ParkingGeometry.DistanceToSegment(frontMiddle, s.A, s.B) - s.Half;
+                if (gap > ServiceEntranceGap)
+                    continue;
+                if (gap <= 0.5f)
+                    return true;
+                var toStreet = math.normalizesafe(ParkingGeometry.ClosestOnSegment(frontMiddle, s.A, s.B) - frontMiddle);
+                if (math.dot(toStreet, front) >= 0.5f)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>The largest candidate that fits on a street-facing side of the service, or a reason none does.</summary>
         private string TryPlaceService(OsmServiceArea service, List<(Entity Prefab, float2 Size)> candidates, ParkingStreetIndex streets, ServiceNetIndex nets,
             List<(Footprint Footprint, Entity Entity)> placed, HashSet<Entity> generated, HashSet<Entity> uniqueUsed, out Entity prefab, out Footprint footprint,
@@ -460,6 +479,14 @@ namespace cs2_osm_importer
                         if (streets.EntranceRoadGap(frontMiddle) > ServiceEntranceGap)
                         {
                             Fail(2, "no usable street entrance");
+                            continue;
+                        }
+                        // The street must lie in front of the front edge, not beside it: a small tower beside a wide street, its
+                        // front facing along the street, was 4 m from the street's edge and still got no road link (two of the
+                        // 79 water towers, with no pipe either).
+                        if (!StreetFacesFront(streets, frontMiddle, front))
+                        {
+                            Fail(2, "the street is beside it, not in front");
                             continue;
                         }
                         if (!FrontLinksReachStreet(FrontLinks(prefabEntity), fp.Center, front, streets, FrontLinkWideReach))
@@ -528,23 +555,26 @@ namespace cs2_osm_importer
                                 continue;
                             }
                         }
-                        prefab = prefabEntity;
-                        footprint = fp;
+                        // What goes for this building: worked out first, because the street it faces may be among it (an alley or
+                        // driveway under the footprint, or a stub chain: 12 of 79 water towers stood where the street they faced
+                        // was deleted for them or for a building planned before them, with no road link and no pipe).
+                        var edgesOut = new HashSet<Entity>();
+                        var objectsOut = new HashSet<Entity>();
                         foreach (var h in under)
                         {
                             // A lot's aisle goes with its whole lot (the surface owns the aisles and stalls).
                             if (EntityManager.HasComponent<Owner>(h.Edge) && EntityManager.GetComponentData<Owner>(h.Edge).m_Owner != Entity.Null)
-                                removeObjects.Add(EntityManager.GetComponentData<Owner>(h.Edge).m_Owner);
+                                objectsOut.Add(EntityManager.GetComponentData<Owner>(h.Edge).m_Owner);
                             else
-                                removeEdges.Add(h.Edge);
+                                edgesOut.Add(h.Edge);
                         }
                         foreach (var o in inTheWay)
-                            removeObjects.Add(o.Entity);
+                            objectsOut.Add(o.Entity);
                         // A campus path or driveway left ending where a removed one went on would be a dead-end stub: it goes too.
                         for (var round = 0; round < 8; round++)
                         {
                             var stubs = new List<Entity>();
-                            foreach (var removed in removeEdges)
+                            foreach (var removed in edgesOut)
                             {
                                 if (!EntityManager.HasComponent<Edge>(removed))
                                     continue;
@@ -555,7 +585,7 @@ namespace cs2_osm_importer
                                         continue;
                                     var left = new List<Entity>();
                                     foreach (var c in EntityManager.GetBuffer<ConnectedEdge>(node, true))
-                                        if (!removeEdges.Contains(c.m_Edge) && EntityManager.Exists(c.m_Edge) && !EntityManager.HasComponent<Deleted>(c.m_Edge))
+                                        if (!edgesOut.Contains(c.m_Edge) && EntityManager.Exists(c.m_Edge) && !EntityManager.HasComponent<Deleted>(c.m_Edge))
                                             left.Add(c.m_Edge);
                                     if (left.Count == 1 && nets.ByEdge.TryGetValue(left[0], out var hit) && hit.Minor && (OnSite(hit.EdgeA) || OnSite(hit.EdgeB)) &&
                                         !EntityManager.HasComponent<Owner>(left[0]))
@@ -564,8 +594,17 @@ namespace cs2_osm_importer
                             }
                             if (stubs.Count == 0)
                                 break;
-                            removeEdges.UnionWith(stubs);
+                            edgesOut.UnionWith(stubs);
                         }
+                        if (!nets.Near(frontMiddle, ServiceEntranceGap).Any(h => h.Street && !edgesOut.Contains(h.Edge)))
+                        {
+                            Fail(2, "the street it would face is removed with what is under it");
+                            continue;
+                        }
+                        prefab = prefabEntity;
+                        footprint = fp;
+                        removeEdges.UnionWith(edgesOut);
+                        removeObjects.UnionWith(objectsOut);
                         return null;
                     }
                 }
@@ -590,6 +629,8 @@ namespace cs2_osm_importer
                 public string Name;
                 // A driveway, alley, footpath or lot aisle (not a street, cycleway or track): gives way inside a site.
                 public bool Minor;
+                // A street that takes building entrances: a road with car lanes' prefab, not a pedestrian street, highway, track or lot aisle.
+                public bool Street;
                 public float2 EdgeA, EdgeB;
                 public float2 A, B;
                 public float Half;
@@ -610,6 +651,8 @@ namespace cs2_osm_importer
                     var minor = !em.HasComponent<TrackData>(prefab) &&
                                 (lower.StartsWith("pedestrian street") || lower.Contains("alley") || name == ParkingPathPrefabName ||
                                  (!em.HasComponent<RoadData>(prefab) && !lower.Contains("bike") && !lower.Contains("cycle")));
+                    var isStreet = em.HasComponent<RoadData>(prefab) && !em.HasComponent<TrackData>(prefab) && !em.HasComponent<Owner>(e) &&
+                                   !lower.Contains("pedestrian") && !lower.Contains("highway") && !lower.Contains("bike") && !lower.Contains("cycle");
                     var prev = curve.a.xz;
                     var pieces = ParkingStreetIndex.CurvePieces(curve, 4);
                     for (var i = 1; i <= pieces; i++)
@@ -622,7 +665,7 @@ namespace cs2_osm_importer
                         {
                             if (!_cells.TryGetValue((x, z), out var list))
                                 _cells[(x, z)] = list = new List<Hit>();
-                            var hit = new Hit { Edge = e, Name = name, Minor = minor, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
+                            var hit = new Hit { Edge = e, Name = name, Minor = minor, Street = isStreet, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
                             list.Add(hit);
                             ByEdge[e] = hit;
                         }

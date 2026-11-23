@@ -87,7 +87,8 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   shows "No Car Access" or "No Pedestrian Access". Garages, park buildings, the OSM-sited services and the essential
   services also go only where their own roads and paths reach the street along the whole front (a clinic's car entrance
   sits 32 m to one side of its middle), clear of junctions and street ends (garages and park buildings also clear of
-  footpath ends). A few vanilla pocket parks still come out with "No Pedestrian Access" that nothing clears (3 of 17
+  footpath ends); the street a service faces must lie in front of its front edge and stay: not an alley or driveway deleted
+  for it or for a building planned just before it (12 of 79 water towers once stood with no street and no pipe). A few vanilla pocket parks still come out with "No Pedestrian Access" that nothing clears (3 of 17
   PocketPark01 on the six-area Seattle city; the cause is unknown). Nobody could walk to them, so when a city starts
   from the map, park buildings (CityPark, PocketPark) that still carry the icon after the re-check are deleted, and a
   log line names them; the park's grass and trees stay.
