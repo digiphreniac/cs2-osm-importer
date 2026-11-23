@@ -87,7 +87,10 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   shows "No Car Access" or "No Pedestrian Access". Garages, park buildings, the OSM-sited services and the essential
   services also go only where their own roads and paths reach the street along the whole front (a clinic's car entrance
   sits 32 m to one side of its middle), clear of junctions and street ends (garages and park buildings also clear of
-  footpath ends).
+  footpath ends). A few vanilla pocket parks still come out with "No Pedestrian Access" that nothing clears (3 of 17
+  PocketPark01 on the six-area Seattle city; the cause is unknown). Nobody could walk to them, so when a city starts
+  from the map, park buildings (CityPark, PocketPark) that still carry the icon after the re-check are deleted, and a
+  log line names them; the park's grass and trees stay.
 - **Power and water come in from outside the map.** With **Power and water** ticked (on by default), Generate builds
   the OSM transmission lines (power=line as high-voltage lines, power=cable as ground cables) and a transformer station
   at each substation a line reaches; the lines that leave the map end past its edge, where the city imports power (on

@@ -109,6 +109,12 @@ namespace cs2_osm_importer
             {
                 _framesUntilAccessRecheck = -1;
                 RecheckAccessWarnings();
+                _framesUntilParkCleanup = ParkCleanupDelayFrames;
+            }
+            if (_framesUntilParkCleanup >= 0 && --_framesUntilParkCleanup <= 0)
+            {
+                _framesUntilParkCleanup = -1;
+                RemoveUnreachableParkBuildings();
             }
             if (_framesUntilRefresh < 0 || --_framesUntilRefresh > 0)
                 return;
@@ -179,6 +185,64 @@ namespace cs2_osm_importer
                 }
                 if (touched > 0)
                     Mod.log.Info($"New city: {touched} buildings with an access warning marked Updated so the game checks their connections again.");
+            }
+            catch (Exception ex)
+            {
+                Mod.log.Error(ex);
+            }
+        }
+
+        // A few vanilla pocket parks come out of an import with "No Pedestrian Access" that marking them Updated does not
+        // clear (3 of 17 PocketPark01 in the six-area Seattle city; the cause was not found: distance to the street,
+        // height, road type and the park's own lanes all match the parks that work). Nobody can walk to such a park, so it
+        // gives no leisure and still costs upkeep; once the re-check above has had time to run, park buildings that still
+        // carry the icon are deleted. The grass and trees of the OSM park stay. Only CityPark and PocketPark buildings:
+        // an unreachable service building stays as a visible warning.
+        private const int ParkCleanupDelayFrames = 900;
+        private int _framesUntilParkCleanup = -1;
+
+        private void RemoveUnreachableParkBuildings()
+        {
+            try
+            {
+                var prefabs = World.GetOrCreateSystemManaged<Game.Prefabs.PrefabSystem>();
+                using var buildings = GetEntityQuery(new EntityQueryDesc
+                {
+                    All = new[] { ComponentType.ReadOnly<Building>(), ComponentType.ReadOnly<Game.Notifications.IconElement>(), ComponentType.ReadOnly<Game.Objects.Transform>() },
+                    None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Updated>() }
+                }).ToEntityArray(Allocator.Temp);
+                var removed = new System.Collections.Generic.List<Entity>();
+                var places = new System.Collections.Generic.List<string>();
+                foreach (var e in buildings)
+                {
+                    if (!EntityManager.HasComponent<Game.Prefabs.PrefabRef>(e))
+                        continue;
+                    var prefabName = prefabs.GetPrefabName(EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(e).m_Prefab);
+                    if (prefabName == null || !(prefabName.StartsWith("PocketPark", StringComparison.Ordinal) || prefabName.StartsWith("CityPark", StringComparison.Ordinal)))
+                        continue;
+                    var icons = EntityManager.GetBuffer<Game.Notifications.IconElement>(e, true);
+                    var noPedestrianAccess = false;
+                    for (var i = 0; i < icons.Length && !noPedestrianAccess; i++)
+                    {
+                        var icon = icons[i].m_Icon;
+                        if (icon == Entity.Null || !EntityManager.HasComponent<Game.Prefabs.PrefabRef>(icon))
+                            continue;
+                        noPedestrianAccess = prefabs.GetPrefabName(EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(icon).m_Prefab) == "No Pedestrian Access";
+                    }
+                    if (!noPedestrianAccess)
+                        continue;
+                    removed.Add(e);
+                    var p = EntityManager.GetComponentData<Game.Objects.Transform>(e).m_Position;
+                    places.Add($"{prefabName} ({p.x:F0}, {p.z:F0})");
+                }
+                if (removed.Count == 0)
+                    return;
+                using (var array = new NativeArray<Entity>(removed.ToArray(), Allocator.Temp))
+                {
+                    EntityManager.AddComponent<Deleted>(array);
+                    EntityManager.AddComponent<Updated>(array);
+                }
+                Mod.log.Info($"New city: {removed.Count} park buildings removed that nobody could walk to (\"No Pedestrian Access\" after the re-check): {string.Join(", ", places)}.");
             }
             catch (Exception ex)
             {

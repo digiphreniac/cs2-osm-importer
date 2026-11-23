@@ -312,3 +312,16 @@ Also seen: a `System.ArgumentOutOfRangeException` from the editor's prefab-hiera
 (`EditorHierarchyUISystem`) once per frame during the editor import (12,756 times), and as an error dialog
 ("Continue" or "Quit game") in the main menu afterwards. It does not recur in the running city; cause not found.
 
+
+**The three unreachable pocket parks (22 November): cause not found, so they are removed at the city start.** All three
+"No Pedestrian Access" icons left after the access re-check were on PocketPark01 (3 of 17; none of the other 76 park,
+playground and dog-park buildings). Read from the game (`ConnectionWarningSystem`, `CheckOwnersJob`): the icon is raised
+on a lane the building owns (here the connection lanes of its two Hangaround Areas) when that lane's path nodes are not
+shared with any other lane. Marking one park Updated did not clear it. What did not tell the bad parks from the healthy
+ones: curve position on the street edge, distance and angle to the street, setback, road type (Small Road and Large
+Road Divided in both groups), nearby footpaths, the height difference to the sidewalk lane (0.8, 3.4 and 0.0 m against
+-1.1 to 1.8 m), the sub-areas (two Hangaround Areas and a Tiles Surface in all) and the lane flags. Rebuilding a bad park
+in place with the bridge's `rebuild_building` made the game exit without a log, twice. Mitigation: `OsmCityStartSystem`
+deletes CityPark and PocketPark buildings that still carry "No Pedestrian Access" 900 frames after the re-check
+(`RemoveUnreachableParkBuildings`). On the saved six-area city it removed exactly the three, the game kept running, and
+no building carries an access icon (14 PocketPark01 left).
