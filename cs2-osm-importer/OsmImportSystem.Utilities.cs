@@ -35,7 +35,7 @@ namespace cs2_osm_importer
         private const string UtilityPipePrefabName = "Combined Large Pipe";
         private static readonly string[] TransformerPrefabNames = { "TransformerStation01", "TransformerStation02" };
         // A line end this close to a substation's outline belongs to it.
-        private const float SubstationReach = 30f;
+        private const float SubstationReach = OsmParser.SubstationReachMeters;
         // Longest single line or pipe course; longer spans are split.
         private const float UtilityMaxCourseMeters = 150f;
         // A pipe beside a street leaving the map ends this far to the side of the street's end.

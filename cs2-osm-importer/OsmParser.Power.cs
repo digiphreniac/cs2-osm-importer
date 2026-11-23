@@ -121,11 +121,123 @@ namespace cs2_osm_importer
             }
 
             var before = lines.Count;
-            document.PowerLines.AddRange(ClipPowerLines(lines, out var connections));
+            var pieces = ClipPowerLines(lines, out var connections);
             document.Substations.RemoveAll(s => !InsideTerrain(ParkingGeometry.Centroid(s.Ring), -EdgeInsetMeters));
+            var tidy = TidyPowerLines(pieces, document.Substations, out var snapped, out var trimmedMeters, out var freeEnds);
+            document.PowerLines.AddRange(tidy);
             Mod.log.Info($"Power: {before} transmission lines read ({lines.Count(l => !l.Cable)} overhead, {lines.Count(l => l.Cable)} cables, " +
-                         $"{lines.Sum(l => Length(l.Points)) / 1000f:F1} km), {document.PowerLines.Count} pieces inside the map with {connections} ends at its edge; " +
-                         $"{document.Substations.Count} substations.");
+                         $"{lines.Sum(l => Length(l.Points)) / 1000f:F1} km), {pieces.Count} pieces inside the map with {connections} ends at its edge; " +
+                         $"{snapped} line ends joined to a line {PowerSnapMeters:F0} m or less away, {trimmedMeters / 1000f:F1} km of dead-end line dropped, " +
+                         $"{document.PowerLines.Count} pieces left with {freeEnds} free ends away from substations; {document.Substations.Count} substations.");
+        }
+
+        // A line end this close to a substation's outline belongs to it (the utilities step joins it to the transformer).
+        internal const float SubstationReachMeters = 30f;
+
+        // A line end with no line of its own kind joined to it, but one this close, is joined to that line.
+        private const float PowerSnapMeters = 30f;
+
+        private static (int X, int Y) PowerKey(float2 p) => ((int)math.round(p.x * 20f), (int)math.round(p.y * 20f));
+
+        /// <summary>
+        /// Every free end of a line makes the game raise "Powerline Not Connected" unless it is at a substation or the map
+        /// edge. The OSM data leaves some ends a few metres short of the line they belong to: those are joined to it.
+        /// The rest are real dead ends (a branch whose continuation is not mapped, or an isolated piece): they are cut
+        /// back to the last point where lines meet, or to nothing, as they carry no power to anything.
+        /// </summary>
+        private static List<OsmPowerLine> TidyPowerLines(List<OsmPowerLine> pieces, List<OsmSubstation> substations, out int snapped, out float trimmedMeters, out int freeEnds)
+        {
+            snapped = 0;
+            freeEnds = 0;
+            trimmedMeters = 0f;
+
+            bool AtTerminal(float2 p) =>
+                !InsideTerrain(p, 0f) ||
+                substations.Any(s => ParkingGeometry.Contains(s.Ring, p) || ParkingGeometry.DistanceToRing(s.Ring, p) <= SubstationReachMeters);
+
+            // Segments meeting at each point, over every piece.
+            var degree = new Dictionary<(int, int), int>();
+            void Add((int, int) key, int n) => degree[key] = (degree.TryGetValue(key, out var d) ? d : 0) + n;
+            foreach (var piece in pieces)
+                for (var i = 1; i < piece.Points.Count; i++)
+                {
+                    Add(PowerKey(piece.Points[i - 1]), 1);
+                    Add(PowerKey(piece.Points[i]), 1);
+                }
+
+            // Join free ends to a point of another line of the same kind within reach.
+            foreach (var piece in pieces)
+            {
+                for (var side = 0; side < 2; side++)
+                {
+                    var end = side == 0 ? piece.Points[0] : piece.Points[piece.Points.Count - 1];
+                    if (degree[PowerKey(end)] != 1 || AtTerminal(end))
+                        continue;
+                    var best = PowerSnapMeters;
+                    var target = default(float2);
+                    var found = false;
+                    foreach (var other in pieces)
+                    {
+                        if (other == piece || other.Cable != piece.Cable)
+                            continue;
+                        foreach (var p in other.Points)
+                        {
+                            var d = math.distance(p, end);
+                            if (d < best)
+                            {
+                                best = d;
+                                target = p;
+                                found = true;
+                            }
+                        }
+                    }
+                    if (!found)
+                        continue;
+                    if (side == 0)
+                    {
+                        piece.Points.Insert(0, target);
+                        piece.NodeIds.Insert(0, 0L);
+                    }
+                    else
+                    {
+                        piece.Points.Add(target);
+                        piece.NodeIds.Add(0L);
+                    }
+                    Add(PowerKey(end), 1);
+                    Add(PowerKey(target), 1);
+                    snapped++;
+                }
+            }
+
+            // Cut dead ends back to where lines meet.
+            // A piece cut back can leave the end of the piece it met free, one already looked at: repeat until nothing changes.
+            for (var changed = true; changed;)
+            {
+                changed = false;
+                foreach (var piece in pieces)
+                {
+                    for (var side = 0; side < 2 && piece.Points.Count >= 2; side++)
+                    {
+                        while (piece.Points.Count >= 2)
+                        {
+                            var index = side == 0 ? 0 : piece.Points.Count - 1;
+                            var next = side == 0 ? 1 : piece.Points.Count - 2;
+                            var key = PowerKey(piece.Points[index]);
+                            if (degree[key] != 1 || AtTerminal(piece.Points[index]))
+                                break;
+                            trimmedMeters += math.distance(piece.Points[index], piece.Points[next]);
+                            degree[key]--;
+                            degree[PowerKey(piece.Points[next])]--;
+                            piece.Points.RemoveAt(index);
+                            piece.NodeIds.RemoveAt(index);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            var left = pieces.Where(p => p.Points.Count >= 2).ToList();
+            freeEnds = left.Sum(p => new[] { p.Points[0], p.Points[p.Points.Count - 1] }.Count(e => degree[PowerKey(e)] == 1 && !AtTerminal(e)));
+            return left;
         }
 
         private static float Length(List<float2> points)
