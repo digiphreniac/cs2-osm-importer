@@ -83,8 +83,8 @@ Ordered by how much of the city it affects and how cheap the fix looks.
 
 ### 9. Almost no commercial buildings
 - **Seen:** 76 commercial buildings against 3,066 residential at 10k; commercial demand 0-1 throughout; happiness fell from 60 to 50.
-- **Cause (to find):** zoning gave 2,900 low and 280 high commercial cells from OSM, but the game builds by demand; I did not find why demand stayed near zero.
-- **Plan:** check with `zone_report` how many commercial cells are open and zoned at the start; compare with the game's commercial demand factors (`sim_status`); try zoning commercial along main streets as "mixed" and measure.
+- **Cause (found later):** not the import. It is the game's own commercial demand rule; see "Known limits: few shops" below.
+- **Decision:** not fixed in the importer; it is gameplay balance, outside what an importer should control.
 
 ### 10. Scattered building-level problems
 - 52 "Electricity Notification" (95-97% of demand supplied), about 23 buildings with water/sewage cooldown at 2,000 citizens (2%), 11 "Water Destroyed" near the east pumping station. Not investigated beyond counting. **Plan:** trace 3 of each with `inspect_point` and `component_dump` to find whether they are the pockets of items 1 and 7 or something new.
@@ -154,7 +154,7 @@ first playthrough's saves (`19-November-20-03-09`, `Seattle-10000-playthrough`) 
 | 7c | Powerline Not Connected (17) | **Not fixed** | A line-end snap (joined 4 of 17) was written and removed after the crashes below; it was never shown to be the cause (see below). Worth re-adding and testing. |
 | 7d | Pipeline Not Connected (15+3) | Not re-measured | 18 icons, up from 5; probably on the new water towers and plants, not traced to buildings. Towers have no road links, so the missing-lane fixes do not touch them |
 | 8 | Service gaps | **Fixed** (essentials) | Hearse notifications did not appear by 5,000; 2 garbage notifications with one landfill (10 more found no room) |
-| 9 | Almost no commercial | Not investigated | 84 commercial vs 1,624 residential at 5,083 citizens; commercial demand 0 |
+| 9 | Almost no commercial | **Cause found, not an importer fault** | 84 commercial vs 1,624 residential at 5,083 citizens; commercial demand 0. The game's stock-based rule; see "Known limits: few shops" |
 | 10 | Scattered building problems | Not investigated | 23 electricity, 2 garbage |
 | 11 | Tooling | Partly | In-city placement needs the terrain cache (done in the bridge); play_map was failing because the bridge client gave up after 300 s on a larger map (fixed: 1,200 s) |
 
@@ -276,6 +276,15 @@ First six-area import (first version, which cut back in one pass only): "Powerli
 that I could tie to it, the transformer icon gone. One of the two was a bug in that first pass (a piece cut back after its neighbour was
 checked left the neighbour's end free); fixed by repeating, checked offline (0 free ends) and in a second six-area import: 17 -> 1 (369 icons in the city, 383 before). The one left is the ground cable
 ending in the transformer-less substation at (-189, -6485): a cable and an overhead line meeting there did not join. Not fixed.
+
+## Known limits: few shops
+
+The imported city grows far fewer shops than the OSM city has. This is the game's rule, not the import, and the importer does not change it.
+
+- **Rule (read from Game.dll 1.6.4f1):** commercial demand is per resource. A resource has demand only while the shops' available service is under `DemandParameterData.m_CommercialStorageMinimum` (40%). `ZoneSpawnSystem` grows a commercial building only if the demand for the resources it sells is above 0. Shops sit at about 50% stock whatever their number, so demand is 100 for the first ~16 shops and then 0.
+- **Measured (six-area city, vanilla demand):** 48 shops in 42 commercial buildings for 10.5k citizens (4.6 per 1,000 citizens), each shop at about 2,200 of 2,500 stock. About 13.8k commercial-zoned cells stayed unused, so zoning and spawning are not the limit. Shopping works: of 52,103 citizen searches, 73% succeeded, 21% could not afford, 3,240 found a stale destination, 9 hit empty stock, 24 failed to path.
+- **Demand mods do not fix it:** InfiniteDemand and DemandMasterControl "Maximum Demand" mostly add residential and mixed buildings that stand empty; shop counts stayed at 6-8 pure commercial buildings. `m_UnlimitedDemand` only sets the aggregate demand, not the per-resource demand that shop growth checks. DemandMasterControl does not expose the storage minimum. So neither is listed as a recommended mod.
+- **The one lever that works:** setting `m_CommercialStorageMinimum` to 80 gave 226 shops for 3,634 citizens after 40 minutes (62 per 1,000) and demand stayed 100, growing about 25 properties per 5 minutes with shops idle at ~50% stock. It is on/off, not a dial: above ~50 it never stops. A proper fix would need a controller that raises the value until a target shop density is reached and then restores 40. That is gameplay balance and was left out of the importer on purpose; a demand mod would be the right home for it.
 
 ## Not verified
 
