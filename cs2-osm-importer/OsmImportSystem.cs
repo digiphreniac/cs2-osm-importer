@@ -655,8 +655,8 @@ namespace cs2_osm_importer
                 ResetMapTreeState();
                 ResetUtilityState();
                 ResetLakeState();
-                // Lakes start filling now and rise slowly while the roads are built.
-                ProcessLakeStep();
+                // The lakes themselves start when the roads are built (ProcessLakeStep below): the roads cut into the
+                // terrain, and a reservoir whose rim was cut would spill over it.
                 SetPierDeckHeights();
                 StatusSummary = _totalGenerationWays > 0
                     ? $"Generating... (0%)"
@@ -1052,9 +1052,18 @@ namespace cs2_osm_importer
                         var cleared = DestroyProcessedDefinitions(SessionDefinitions());
                         RefreshGeneratedEdges();
                         DrainEditorXP();
+                    if (!_generationReadyLogged && _lakeSettleFrames < LakeTerrainSettleFrames)
+                    {
+                        _lakeSettleFrames++;
+                        return;
+                    }
+
                         // Parking lot entrances split streets after the road upgrades: their new pieces and the junctions they
                         // form need the same crosswalk trim (a path join split by a lot entrance kept both crosswalks).
                         if (_activeGenerateOptions == null || _activeGenerateOptions.GenerateCrosswalks)
+                        // Lakes last: their level and the check that they hold their water go by the finished terrain
+                        // (the roads cut into rims and slopes), and they keep rising after the import is complete.
+                        ProcessLakeStep();
                         {
                             var trimmed = new HashSet<Entity>();
                             TrimMinorJunctionCrosswalks(trimmed);
@@ -1065,14 +1074,8 @@ namespace cs2_osm_importer
                                      $"; {cleared} processed definitions cleared.");
                     }
 
-                    // Lakes were started with the generation; finish once they are full.
-                    if (LakesFilling)
-                    {
-                        StatusSummary = L("OsmImporter.Status.FillingLakes", "Filling lakes...");
-                        _applyWaitFrames = 0;
-                        return;
-                    }
-
+                    // The lakes were started with the generation and keep filling after the import is finished (UpdateLakeFill
+                    // runs every frame whether or not an import is running); the status line says so.
                     generatedRoadEdges = Math.Max(0, CountAllNetEdges() - _baselineEdgeCount);
                     var message = generatedRoadEdges > 0
                         ? LF("OsmImporter.Status.GeneratedRoads", "CS2 consumed {0} road definitions; detected {1} new road edges. Import bounds: {2}.", _importedSegments, generatedRoadEdges, ShortBounds(_document))
@@ -5634,6 +5637,16 @@ namespace cs2_osm_importer
         // real bluff or slope has about half the grid that high, so it never counts.
         private const float SpikeThresholdMeters = 5f;
         private const float SpikeGridMeters = 12f;
+        /// <summary>The terrain height the water simulation sees: no spike removal. Lakes go by this, not by
+        /// SampleTerrainHeight: a narrow rim (a reservoir wall) counts as a spike there and the lake level and the spill
+        /// check were taken from ground that is not there.</summary>
+        private float SampleRawTerrainHeight(float3 position)
+        {
+            if (_hasTerrainHeightData)
+                return TerrainUtils.SampleHeight(ref _terrainHeightData, position);
+            return SampleTerrainHeight(position);
+        }
+
         private const int SpikeMaxHighCells = 15;
         private int _despikedSamples;
         private readonly float[] _spikeGrid = new float[49];

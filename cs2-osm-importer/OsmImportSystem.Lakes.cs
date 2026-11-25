@@ -15,6 +15,11 @@ namespace cs2_osm_importer
     /// of the ground just outside its outline. The heightmap has to have the lake bed below that shore; lakes without
     /// one are skipped. Verified in game on Green Lake (bed 8.5 m, shore ~53 m): a source fills the basin and holds the
     /// level without spilling.
+    ///
+    /// Only lakes that hold their water are filled: a source keeps its level for as long as the city runs, so a lake
+    /// whose water would run over its shore (a reservoir on a hillside, a lake with an outlet) turns into a stream that
+    /// floods the valley below over the game's first days (Volunteer Park Reservoir flooded the Lake Union valley to
+    /// 46 m). LakeHoldsWater checks that the water at the lake's level stays inside its outline; the others are left dry.
     /// </summary>
     public partial class OsmImportSystem
     {
@@ -43,10 +48,26 @@ namespace cs2_osm_importer
         private readonly List<LakeFill> _lakeFills = new List<LakeFill>();
         private bool _lakesDone;
 
-        private void ResetLakeState() => _lakesDone = false;
+        // Frames to let pass once the roads are applied before the lakes are planned, so the height data the importer
+        // reads includes the terrain the roads cut.
+        private const int LakeTerrainSettleFrames = 120;
+        private int _lakeSettleFrames;
+
+        private void ResetLakeState()
+        {
+            _lakesDone = false;
+            _lakeSettleFrames = 0;
+            _lakeHoldsCache.Clear();
+        }
 
         /// <summary>True while lakes are still filling up to their level.</summary>
         private bool LakesFilling => _lakeFills.Count > 0;
+
+        /// <summary>True while lakes are still filling. The import itself is finished by then; the map should not be
+        /// saved before the lakes are full, or their sources stay at the level they had reached.</summary>
+        internal bool IsFillingLakes => LakesFilling;
+
+        private const string LakesFillingStatus = "Lakes filling";
 
         private IEnumerable<Entity> TakeGeneratedLakes()
         {
@@ -61,9 +82,15 @@ namespace cs2_osm_importer
         private void UpdateLakeFill()
         {
             if (_lakeFills.Count == 0)
+            {
+                if (!IsImporting && StatusSummary.StartsWith(LakesFillingStatus, StringComparison.Ordinal))
+                    StatusSummary = string.Empty;
                 return;
+            }
             try
             {
+                if (!IsImporting)
+                    StatusSummary = $"{LakesFillingStatus} ({_lakeFills.Count} water sources left). Wait before saving the map.";
                 for (var i = _lakeFills.Count - 1; i >= 0; i--)
                 {
                     var f = _lakeFills[i];
@@ -89,7 +116,7 @@ namespace cs2_osm_importer
             }
         }
 
-        /// <summary>Runs once per generation, when it starts: the lakes fill while the roads are built.</summary>
+        /// <summary>Runs once per generation, when the roads are built: the lakes then fill on their own, after the import ends.</summary>
         private bool ProcessLakeStep()
         {
             if (_lakesDone)
@@ -137,6 +164,9 @@ namespace cs2_osm_importer
             foreach (var lake in _document.Lakes)
             {
                 if (lake.AreaSquareMeters < LakeMinSquareMeters || !TryLakeLevel(lake, out var level, out _))
+                    continue;
+                // A lake the importer leaves dry (its water would run away) has no water to stand a pier in.
+                if (fillLakes && level > sea + LakeAboveSeaMargin && !LakeFillable(lake, level))
                     continue;
                 var water = math.max(level, sea);
                 levels.Add((lake, water));
@@ -268,8 +298,10 @@ namespace cs2_osm_importer
 
         private void QueueLakes()
         {
+            // The finished terrain, including what the roads changed (the caller let a few frames pass for the game's
+            // height readback to catch up; asking the terrain system to wait for it hangs the main thread).
             CacheTerrainHeightData();
-            int filled = 0, small = 0, flat = 0, sources = 0, lowShore = 0, bySea = 0;
+            int filled = 0, small = 0, flat = 0, sources = 0, lowShore = 0, bySea = 0, leaking = 0;
             var filledLakes = new List<(OsmLake Lake, float Level)>();
             var sea = MapSeaLevel;
             foreach (var lake in _document.Lakes)
@@ -293,6 +325,14 @@ namespace cs2_osm_importer
                     filledLakes.Add((lake, sea));
                     continue;
                 }
+                var holds = LakeHoldsWater(lake, level, out var spill);
+                _lakeHoldsCache[lake] = (level, holds);
+                if (!holds)
+                {
+                    leaking++;
+                    Mod.log.Info($"Lake {lake.Id} '{lake.Name}' not filled: its water at {level:F1} m would run over the shore near ({spill.x:F0}, {spill.y:F0}).");
+                    continue;
+                }
                 if (hasLowSpot)
                     lowShore++;
 
@@ -309,7 +349,7 @@ namespace cs2_osm_importer
             }
 
             var trees = RemoveTreesInLakes(filledLakes);
-            Mod.log.Info($"Lakes: {filled} filling with {sources} water sources, {bySea} at or below the map's sea level {sea:F1} m left to the sea ({trees} map trees in them removed); skipped {small} under {LakeMinSquareMeters:F0} m2 and {flat} without a lake bed below their shore in the heightmap" +
+            Mod.log.Info($"Lakes: {filled} filling with {sources} water sources, {bySea} at or below the map's sea level {sea:F1} m left to the sea ({trees} map trees in them removed); skipped {small} under {LakeMinSquareMeters:F0} m2, {flat} without a lake bed below their shore in the heightmap and {leaking} whose water would run over the shore" +
                          (lowShore > 0 ? $"; {lowShore} have a low spot on the shore (outlet or cut), kept to the usual shore height there." : "."));
         }
 
@@ -340,7 +380,7 @@ namespace cs2_osm_importer
                     var p = a + d * ((s + 0.5f) / steps) + outward * LakeShoreProbeOffset;
                     if (ParkingGeometry.Contains(ring, p))
                         continue;
-                    shore.Add(SampleTerrainHeight(new float3(p.x, 0f, p.y)));
+                    shore.Add(SampleRawTerrainHeight(new float3(p.x, 0f, p.y)));
                 }
             }
             if (shore.Count == 0)
@@ -354,6 +394,95 @@ namespace cs2_osm_importer
                 low = p10;
             }
             level = low - LakeLevelBelowShore;
+            return true;
+        }
+
+        private readonly Dictionary<OsmLake, (float Level, bool Holds)> _lakeHoldsCache = new Dictionary<OsmLake, (float, bool)>();
+
+        // The water check works on a grid this coarse, over the lake's bounding box plus a margin of this many meters.
+        private const float LakeHoldCellMeters = 8f;
+        private const float LakeHoldWindowMeters = 60f;
+        private const long LakeHoldMaxCells = 3_000_000;
+
+        /// <summary>The cached answer of LakeHoldsWater for a lake at a level (the pier step and the filling step both ask).</summary>
+        private bool LakeFillable(OsmLake lake, float level)
+        {
+            if (_lakeHoldsCache.TryGetValue(lake, out var cached) && Math.Abs(cached.Level - level) < 0.01f)
+                return cached.Holds;
+            var holds = LakeHoldsWater(lake, level, out _);
+            _lakeHoldsCache[lake] = (level, holds);
+            return holds;
+        }
+
+        /// <summary>
+        /// Does the water at the lake's level stay near its outline? Floods the terrain below the level from inside
+        /// the lake outwards over a grid; the lake leaks when the flood reaches the edge of the checked window (the
+        /// lake's bounding box plus LakeHoldWindowMeters). A bowl a little wider than the mapped outline holds; a lake
+        /// with a gap, a cut or a low corner on its rim (a reservoir on a hill) runs downhill and does not: a source
+        /// keeps feeding such a lake, and the water runs away for as long as the city runs. Measured on the Seattle
+        /// heightmap: Green Lake at 40.2 m holds, the Volunteer Park Reservoir holds at 114 m and leaks at 120 m.
+        /// </summary>
+        private bool LakeHoldsWater(OsmLake lake, float level, out float2 spill)
+        {
+            spill = float2.zero;
+            var ring = lake.Ring;
+            if (ring.Count < 3)
+                return true;
+            var bounds = ParkingGeometry.Bounds(ring);
+            var min = bounds.xy - LakeHoldWindowMeters;
+            var nx = (int)math.ceil((bounds.z + LakeHoldWindowMeters - min.x) / LakeHoldCellMeters) + 1;
+            var nz = (int)math.ceil((bounds.w + LakeHoldWindowMeters - min.y) / LakeHoldCellMeters) + 1;
+            if ((long)nx * nz > LakeHoldMaxCells)
+                return true; // too big to check: leave it as before
+
+            var heights = new float[nx * nz];
+            for (var i = 0; i < heights.Length; i++)
+                heights[i] = float.NaN;
+            float2 CellPoint(int cx, int cz) => min + new float2(cx, cz) * LakeHoldCellMeters;
+            float Ground(int cx, int cz)
+            {
+                var index = cz * nx + cx;
+                if (float.IsNaN(heights[index]))
+                {
+                    var p = CellPoint(cx, cz);
+                    heights[index] = SampleRawTerrainHeight(new float3(p.x, 0f, p.y));
+                }
+                return heights[index];
+            }
+
+            var seen = new bool[nx * nz];
+            var stack = new Stack<int>();
+            for (var cz = 0; cz < nz; cz++)
+            {
+                for (var cx = 0; cx < nx; cx++)
+                {
+                    if (!ParkingGeometry.Contains(ring, CellPoint(cx, cz)) || Ground(cx, cz) >= level)
+                        continue;
+                    seen[cz * nx + cx] = true;
+                    stack.Push(cz * nx + cx);
+                }
+            }
+
+            var offsets = new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
+            while (stack.Count > 0)
+            {
+                var index = stack.Pop();
+                int cx = index % nx, cz = index / nx;
+                foreach (var (dx, dz) in offsets)
+                {
+                    int x = cx + dx, z = cz + dz;
+                    if (x < 0 || z < 0 || x >= nx || z >= nz)
+                    {
+                        spill = CellPoint(cx, cz);
+                        return false;
+                    }
+                    var next = z * nx + x;
+                    if (seen[next] || Ground(x, z) >= level)
+                        continue;
+                    seen[next] = true;
+                    stack.Push(next);
+                }
+            }
             return true;
         }
 
@@ -393,7 +522,7 @@ namespace cs2_osm_importer
             var start = chosen.Min(c => level - c.Depth) + 0.5f;
             foreach (var c in chosen)
             {
-                var ground = SampleTerrainHeight(new float3(c.P.x, 0f, c.P.y));
+                var ground = SampleRawTerrainHeight(new float3(c.P.x, 0f, c.P.y));
                 var e = CreateLakeSource(c.P, ground);
                 _generatedLakeSources.Add(e);
                 _lakeFills.Add(new LakeFill { Source = e, Ground = ground, Radius = c.R, Target = level, Level = start });
@@ -437,7 +566,7 @@ namespace cs2_osm_importer
                         if (lake.Holes.Any(h => ParkingGeometry.Contains(h, p)))
                             continue;
                         if (!ParkingGeometry.Contains(lake.Ring, p) &&
-                            (ParkingGeometry.DistanceToRing(lake.Ring, p) > LakeTreeShoreReach || SampleTerrainHeight(new float3(p.x, 0f, p.y)) > lakes[i].Level - 0.1f))
+                            (ParkingGeometry.DistanceToRing(lake.Ring, p) > LakeTreeShoreReach || SampleRawTerrainHeight(new float3(p.x, 0f, p.y)) > lakes[i].Level - 0.1f))
                             continue;
                         EntityManager.AddComponent<Deleted>(tree);
                         EntityManager.AddComponent<Updated>(tree);
@@ -462,7 +591,7 @@ namespace cs2_osm_importer
                     return false;
                 clearance = math.min(clearance, ParkingGeometry.DistanceToRing(hole, p));
             }
-            depth = level - SampleTerrainHeight(new float3(p.x, 0f, p.y));
+            depth = level - SampleRawTerrainHeight(new float3(p.x, 0f, p.y));
             if (depth < LakeMinDepth)
                 return false;
             // The source fills everything below the level within its radius, so it must not reach past the shore
