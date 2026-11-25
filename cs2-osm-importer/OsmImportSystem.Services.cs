@@ -24,7 +24,10 @@ namespace cs2_osm_importer
     ///
     /// Inside a site, the campus's own driveways, footpaths, alleys and parking lots, and the importer's parking garages
     /// and park buildings, give way: the vanilla building brings its own, so those under its footprint are deleted.
-    /// Streets, cycleways and tracks never give way, and nothing outside a site does.
+    /// Streets, cycleways and tracks never give way. Utility buildings (water towers, plants) only displace what is inside a
+    /// site; the other services (schools, clinics, fire stations...) also take over footpaths and alleys anywhere under them,
+    /// the importer's own garages and park buildings, and the land of neighbouring mapped buildings (OSM buildings are zoning,
+    /// not objects), and may overhang a site that is smaller than the vanilla building.
     ///
     /// Placed in the editor, the buildings carry over into a city started on the map: the city marks them Native
     /// (Game.Common.NativeSystem), which only stops them from being moved and from counting towards milestones.
@@ -75,6 +78,9 @@ namespace cs2_osm_importer
         private const float ServicePathClearance = 0.5f;
         // The front edge's middle must be this close to a street that takes an entrance.
         private const float ServiceEntranceGap = 6f;
+        // A service mapped only as a building may stand this far from the mapped building's middle when the vanilla one
+        // cannot cover it (the lot is smaller than the vanilla building and a street runs through it).
+        private const float ServiceBuildingMaxMove = 45f;
 
         // How far a utility building's centre may stand from its mapped position: small ones (towers, pumps, turbines)
         // and big ones (plants).
@@ -429,7 +435,46 @@ namespace cs2_osm_importer
             removeEdges = new HashSet<Entity>();
             removeObjects = new HashSet<Entity>();
             // Inside the site (or across the sidewalk at its edge): a point the campus owns.
-            bool OnSite(float2 p) => service.IsSite && (ParkingGeometry.Contains(service.Ring, p) || ParkingGeometry.DistanceToRing(service.Ring, p) <= ServiceSiteFrontReach);
+            // For a service mapped only as a building, its outline stands for the site: the footpaths and alleys at and around
+            // it go when the (larger) vanilla building covers them, like a campus's own.
+            bool OnSite(float2 p) => ParkingGeometry.Contains(service.Ring, p) || ParkingGeometry.DistanceToRing(service.Ring, p) <= ServiceSiteFrontReach;
+            // Schools, clinics and the like are bigger as vanilla buildings than most mapped lots, and nothing mapped is built
+            // as a game object (OSM buildings are zoning only), so they may take over footpaths and alleys under them anywhere,
+            // importer parking garages and park buildings, and the land of neighbouring mapped buildings. Streets still never give way.
+            var takeOver = OsmParser.ServiceGroup(service.Kind) != OsmServiceGroup.Utilities;
+            // A road wholly inside the grounds that ends inside them (a school's access road or loop, a dead end into the
+            // playground): the campus's own, so it gives way like its driveways. A public street never qualifies: both its
+            // ends meet other streets outside the grounds.
+            bool CampusRoad(ServiceNetIndex.Hit h)
+            {
+                if (!service.IsSite || !h.Road || EntityManager.HasComponent<Owner>(h.Edge) || !OnSite(h.EdgeA) || !OnSite(h.EdgeB) ||
+                    !EntityManager.HasComponent<Edge>(h.Edge))
+                    return false;
+                var edge = EntityManager.GetComponentData<Edge>(h.Edge);
+                foreach (var node in new[] { edge.m_Start, edge.m_End })
+                {
+                    if (!EntityManager.HasComponent<Game.Net.Node>(node))
+                        continue;
+                    var at = EntityManager.GetComponentData<Game.Net.Node>(node).m_Position.xz;
+                    if (!ParkingGeometry.Contains(service.Ring, at))
+                        continue;
+                    var inside = true;
+                    if (EntityManager.HasBuffer<ConnectedEdge>(node))
+                        foreach (var c in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+                        {
+                            if (c.m_Edge == h.Edge || !EntityManager.Exists(c.m_Edge) || EntityManager.HasComponent<Deleted>(c.m_Edge))
+                                continue;
+                            if (!nets.ByEdge.TryGetValue(c.m_Edge, out var other) || !OnSite(other.EdgeA) || !OnSite(other.EdgeB))
+                            {
+                                inside = false;
+                                break;
+                            }
+                        }
+                    if (inside)
+                        return true;
+                }
+                return false;
+            }
             var rect = ParkingGeometry.MinAreaRectangle(service.Ring);
             var frontages = streets.FindFrontages(rect);
             if (frontages.Count == 0)
@@ -472,8 +517,10 @@ namespace cs2_osm_importer
                     laterals.Add(latMiddle - room);
                     laterals.Add(latMiddle + room);
                     laterals.Add(0f);
-                    foreach (var lateral in laterals)
+                    // Spots beside a street that crosses the grounds are added as the search meets it (below).
+                    for (var lateralIndex = 0; lateralIndex < laterals.Count; lateralIndex++)
                     {
+                        var lateral = laterals[lateralIndex];
                         var fp = new Footprint { Center = outside + side * lateral - front * (size.y * 0.5f), Front = front, Width = size.x, Depth = size.y };
                         var frontMiddle = fp.Center + front * (size.y * 0.5f);
                         if (streets.EntranceRoadGap(frontMiddle) > ServiceEntranceGap)
@@ -508,16 +555,30 @@ namespace cs2_osm_importer
                         }
                         var under = nets.Under(fp);
                         under.AddRange(linkRivals.Where(h => !under.Contains(h)));
-                        var blocking = under.Where(h => !(h.Minor && OnSite(h.EdgeA) && OnSite(h.EdgeB))).ToList();
+                        // A driveway, alley or footpath gives way when it reaches into the grounds (one end on the site: a path from the
+                        // campus out to the street is the campus's own); a campus road only when it lies wholly inside.
+                        var blocking = under.Where(h => !((h.Minor && (takeOver || OnSite(h.EdgeA) || OnSite(h.EdgeB))) || CampusRoad(h))).ToList();
                         if (blocking.Count > 0)
                         {
                             foreach (var n in blocking.Select(h => h.Name).Distinct())
                                 blockers[n] = blockers.TryGetValue(n, out var bn) ? bn + 1 : 1;
+                            // A street that crosses the grounds (the site outline spans it) splits them: try the spots just beside it,
+                            // on either side, for the same front.
+                            if (laterals.Count < 48)
+                                foreach (var h in blocking)
+                                {
+                                    var l0 = math.dot(h.A - outside, side);
+                                    var l1 = math.dot(h.B - outside, side);
+                                    var reach = h.Half + ServicePathClearance + 0.5f + size.x * 0.5f;
+                                    foreach (var shifted in new[] { math.max(l0, l1) + reach, math.min(l0, l1) - reach })
+                                        if (!laterals.Any(l => math.abs(l - shifted) < 1.5f))
+                                            laterals.Add(shifted);
+                                }
                             Fail(3, "a street or path runs through every spot");
                             continue;
                         }
                         var inTheWay = placed.Where(o => o.Footprint.Overlaps(fp)).ToList();
-                        if (inTheWay.Any(o => !(generated.Contains(o.Entity) && OnSite(o.Footprint.Center))))
+                        if (inTheWay.Any(o => !(generated.Contains(o.Entity) && (takeOver || OnSite(o.Footprint.Center)))))
                         {
                             Fail(4, "another building stands in the way");
                             continue;
@@ -535,8 +596,12 @@ namespace cs2_osm_importer
                         }
                         else if (service.IsSite)
                         {
-                            if (fp.Samples(8f, 0f).Any(s => !ParkingGeometry.Contains(service.Ring, s.P) &&
-                                                            ParkingGeometry.DistanceToRing(service.Ring, s.P) > (s.Front >= 0.99f ? ServiceSiteFrontReach : ServiceSiteSlack)))
+                            // Grounds smaller than the vanilla building: it may overhang their edge when its middle stands on them.
+                            var fits = takeOver
+                                ? ParkingGeometry.Contains(service.Ring, fp.Center) || ParkingGeometry.DistanceToRing(service.Ring, fp.Center) <= ServiceSiteFrontReach
+                                : !fp.Samples(8f, 0f).Any(s => !ParkingGeometry.Contains(service.Ring, s.P) &&
+                                                               ParkingGeometry.DistanceToRing(service.Ring, s.P) > (s.Front >= 0.99f ? ServiceSiteFrontReach : ServiceSiteSlack));
+                            if (!fits)
                             {
                                 Fail(5, "the vanilla building does not fit inside the grounds");
                                 continue;
@@ -544,12 +609,12 @@ namespace cs2_osm_importer
                         }
                         else
                         {
-                            if (!fp.Contains(centroid))
+                            if (!fp.Contains(centroid) && !(takeOver && math.distance(fp.Center, centroid) <= ServiceBuildingMaxMove))
                             {
                                 Fail(5, "the vanilla building cannot cover the OSM building");
                                 continue;
                             }
-                            if (service.Obstacles.Any(o => o.Any(p => fp.Contains(p, 1f)) || fp.Contains(ParkingGeometry.Centroid(o), 1f)))
+                            if (!takeOver && service.Obstacles.Any(o => o.Any(p => fp.Contains(p, 1f)) || fp.Contains(ParkingGeometry.Centroid(o), 1f)))
                             {
                                 Fail(6, "the vanilla building would cover neighbouring buildings");
                                 continue;
@@ -587,7 +652,7 @@ namespace cs2_osm_importer
                                     foreach (var c in EntityManager.GetBuffer<ConnectedEdge>(node, true))
                                         if (!edgesOut.Contains(c.m_Edge) && EntityManager.Exists(c.m_Edge) && !EntityManager.HasComponent<Deleted>(c.m_Edge))
                                             left.Add(c.m_Edge);
-                                    if (left.Count == 1 && nets.ByEdge.TryGetValue(left[0], out var hit) && hit.Minor && (OnSite(hit.EdgeA) || OnSite(hit.EdgeB)) &&
+                                    if (left.Count == 1 && nets.ByEdge.TryGetValue(left[0], out var hit) && (hit.Minor || CampusRoad(hit)) && (OnSite(hit.EdgeA) || OnSite(hit.EdgeB) || (takeOver && (math.distance(hit.EdgeA, fp.Center) < math.length(size) * 0.5f + 15f || math.distance(hit.EdgeB, fp.Center) < math.length(size) * 0.5f + 15f))) &&
                                         !EntityManager.HasComponent<Owner>(left[0]))
                                         stubs.Add(left[0]);
                                 }
@@ -631,6 +696,8 @@ namespace cs2_osm_importer
                 public bool Minor;
                 // A street that takes building entrances: a road with car lanes' prefab, not a pedestrian street, highway, track or lot aisle.
                 public bool Street;
+                // A road with car lanes (not a track, highway, cycleway or footpath): a campus road may give way inside a site.
+                public bool Road;
                 public float2 EdgeA, EdgeB;
                 public float2 A, B;
                 public float Half;
@@ -653,6 +720,8 @@ namespace cs2_osm_importer
                                  (!em.HasComponent<RoadData>(prefab) && !lower.Contains("bike") && !lower.Contains("cycle")));
                     var isStreet = em.HasComponent<RoadData>(prefab) && !em.HasComponent<TrackData>(prefab) && !em.HasComponent<Owner>(e) &&
                                    !lower.Contains("pedestrian") && !lower.Contains("highway") && !lower.Contains("bike") && !lower.Contains("cycle");
+                    var isRoad = em.HasComponent<RoadData>(prefab) && !em.HasComponent<TrackData>(prefab) && !lower.Contains("highway") &&
+                                 !lower.Contains("bike") && !lower.Contains("cycle");
                     var prev = curve.a.xz;
                     var pieces = ParkingStreetIndex.CurvePieces(curve, 4);
                     for (var i = 1; i <= pieces; i++)
@@ -665,7 +734,7 @@ namespace cs2_osm_importer
                         {
                             if (!_cells.TryGetValue((x, z), out var list))
                                 _cells[(x, z)] = list = new List<Hit>();
-                            var hit = new Hit { Edge = e, Name = name, Minor = minor, Street = isStreet, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
+                            var hit = new Hit { Edge = e, Name = name, Minor = minor, Street = isStreet, Road = isRoad, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
                             list.Add(hit);
                             ByEdge[e] = hit;
                         }

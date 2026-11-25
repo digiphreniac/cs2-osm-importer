@@ -18,7 +18,7 @@ namespace cs2_osm_importer
     /// CS2 keeps zoning in blocks of 8 m cells along each zonable road, up to 6 cells deep, row 0 at the road. Each
     /// column of a block (one 8 m strip of frontage, front to back) takes the zone of the first OSM building found in
     /// it; a column with no building takes the land-use area at its front; a column OSM says nothing about takes the
-    /// zone most of the zoned frontage within ZoneNeighbourMeters has (when that option is on). Cells the game blocks
+    /// zone most of the zoned frontage within ZoneNeighbourRadii has (when that option is on). Cells the game blocks
     /// (paths, parking lots, parks behind them) or that lie in land that stays unzoned (schools, parks, rail land) are
     /// left alone, and cells already zoned are never changed. The cells are written directly and their block marked
     /// Updated, which is what the zone tool's apply does (Game.Tools.ApplyZonesSystem). A saved map loses zoning, so the
@@ -30,9 +30,11 @@ namespace cs2_osm_importer
 
         // Frames to wait after the parks for the game to build the new roads' zone blocks and block their cells.
         private const int ZoneSettleFrames = 30;
-        // A column OSM says nothing about copies the zoned frontage within this distance (front cell to front cell).
-        private const float ZoneNeighbourMeters = 24f;
-        private const int ZoneNeighbourPasses = 2;
+        // A column OSM says nothing about copies the zoned frontage within the first of these distances (front cell to
+        // front cell) that has any, widening when none is near.
+        private static readonly float[] ZoneNeighbourRadii = { 24f, 48f, 96f, 200f };
+        // Passes per radius; each pass reaches one step further, and a radius stops when a pass decides nothing.
+        private const int ZoneNeighbourPasses = 200;
 
         private ZoneStep _zoneStep = ZoneStep.NotStarted;
         private int _zoneSettleFrames;
@@ -200,37 +202,46 @@ namespace cs2_osm_importer
             var filled = 0;
             if (fromNeighbours)
             {
-                const float cellSize = 32f;
-                for (var pass = 0; pass < ZoneNeighbourPasses; pass++)
+                // Each radius repeats until no more columns are decided, so a whole block OSM maps no use for (plain
+                // building=yes) takes the zone of the streets around it; the wider radii then reach across avenues and to
+                // islands of streets no mapped building is near.
+                foreach (var radius in ZoneNeighbourRadii)
                 {
-                    var grid = new Dictionary<(int, int), List<ZoneColumn>>();
-                    foreach (var c in columns.Where(c => c.Kind != null))
+                    var cellSize = radius;
+                    for (var pass = 0; pass < ZoneNeighbourPasses; pass++)
                     {
-                        var key = ((int)math.floor(c.Front.x / cellSize), (int)math.floor(c.Front.y / cellSize));
-                        if (!grid.TryGetValue(key, out var list))
-                            grid[key] = list = new List<ZoneColumn>();
-                        list.Add(c);
-                    }
-                    var decided = new List<(ZoneColumn Column, OsmZoneKind Kind)>();
-                    foreach (var c in columns.Where(c => c.Kind == null))
-                    {
-                        var votes = new Dictionary<OsmZoneKind, int>();
-                        var cx = (int)math.floor(c.Front.x / cellSize);
-                        var cz = (int)math.floor(c.Front.y / cellSize);
-                        for (var gx = cx - 1; gx <= cx + 1; gx++)
-                            for (var gz = cz - 1; gz <= cz + 1; gz++)
-                                if (grid.TryGetValue((gx, gz), out var list))
-                                    foreach (var n in list)
-                                        if (math.distancesq(n.Front, c.Front) <= ZoneNeighbourMeters * ZoneNeighbourMeters)
-                                            votes[n.Kind.Value] = votes.TryGetValue(n.Kind.Value, out var v) ? v + 1 : 1;
-                        if (votes.Count > 0)
-                            decided.Add((c, votes.OrderByDescending(v => v.Value).ThenBy(v => v.Key).First().Key));
-                    }
-                    foreach (var (c, kind) in decided)
-                    {
-                        c.Kind = kind;
-                        c.FromNeighbours = true;
-                        filled++;
+                        var grid = new Dictionary<(int, int), List<ZoneColumn>>();
+                        // Land that stays unzoned (a school, a park) does not vote: it says nothing about the streets beside it.
+                        foreach (var c in columns.Where(c => c.Kind != null && c.Kind != OsmZoneKind.NoZone))
+                        {
+                            var key = ((int)math.floor(c.Front.x / cellSize), (int)math.floor(c.Front.y / cellSize));
+                            if (!grid.TryGetValue(key, out var list))
+                                grid[key] = list = new List<ZoneColumn>();
+                            list.Add(c);
+                        }
+                        var decided = new List<(ZoneColumn Column, OsmZoneKind Kind)>();
+                        foreach (var c in columns.Where(c => c.Kind == null))
+                        {
+                            var votes = new Dictionary<OsmZoneKind, int>();
+                            var cx = (int)math.floor(c.Front.x / cellSize);
+                            var cz = (int)math.floor(c.Front.y / cellSize);
+                            for (var gx = cx - 1; gx <= cx + 1; gx++)
+                                for (var gz = cz - 1; gz <= cz + 1; gz++)
+                                    if (grid.TryGetValue((gx, gz), out var list))
+                                        foreach (var n in list)
+                                            if (math.distancesq(n.Front, c.Front) <= radius * radius)
+                                                votes[n.Kind.Value] = votes.TryGetValue(n.Kind.Value, out var v) ? v + 1 : 1;
+                            if (votes.Count > 0)
+                                decided.Add((c, votes.OrderByDescending(v => v.Value).ThenBy(v => v.Key).First().Key));
+                        }
+                        if (decided.Count == 0)
+                            break;
+                        foreach (var (c, kind) in decided)
+                        {
+                            c.Kind = kind;
+                            c.FromNeighbours = true;
+                            filled++;
+                        }
                     }
                 }
             }
