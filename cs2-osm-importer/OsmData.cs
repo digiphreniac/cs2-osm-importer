@@ -129,6 +129,11 @@ namespace cs2_osm_importer
         public bool ServicesFirePolice { get; set; } = true;
         public bool ServicesAdminPost { get; set; } = true;
 
+        // Zone university and college campuses: their land (mapped campus buildings and grounds) is zoned for offices
+        // instead of staying empty like a school's (needs GenerateZoning). The campus's main building is still the
+        // vanilla university placed by the service buildings; a vanilla college is 176 x 128 m, too big to add more.
+        public bool ZoneCampuses { get; set; } = true;
+
         // Electricity and water: OSM power lines (to the map edge, where the city imports power) and substations as
         // transformer stations, and water pipes from the streets to the map edge (fresh water in, sewage out).
         public bool GenerateUtilities { get; set; } = true;
@@ -227,6 +232,8 @@ namespace cs2_osm_importer
         public OsmZoneKind Kind { get; set; }
         // A building footprint (decides the zone of the frontage in front of it) or a land-use area (fallback).
         public bool IsBuilding { get; set; }
+        // Part of a university or college campus (a campus building or the grounds): NoZone, unless ZoneCampuses.
+        public bool Campus { get; set; }
         public float AreaSquareMeters { get; set; }
         public List<float2> Ring { get; } = new List<float2>();
     }
@@ -255,6 +262,8 @@ namespace cs2_osm_importer
         PowerPlantNuclear,
         PowerPlantSolar,
         WindTurbine,
+        // A mapped university or college building: placed as a vanilla office on the campus (OsmImportSystem.Campus).
+        CampusOffice,
     }
 
     internal enum OsmServiceGroup

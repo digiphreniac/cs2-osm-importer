@@ -123,6 +123,8 @@ namespace cs2_osm_importer
             public float2 Front;
             public OsmZoneKind? Kind;
             public bool FromNeighbours;
+            // The zone came from a university or college's land (ZoneCampuses): finished office buildings go here.
+            public bool Campus;
         }
 
         private void ApplyOsmZoning(bool zone, bool fromNeighbours, int flags)
@@ -130,8 +132,12 @@ namespace cs2_osm_importer
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var buildings = new OsmParser.ZoneAreaIndex(_document.ZoneAreas.Where(a => a.IsBuilding));
             var land = new OsmParser.ZoneAreaIndex(_document.ZoneAreas.Where(a => !a.IsBuilding));
+            // Zone campuses: a university or college's buildings and grounds are zoned for low-rise offices instead of
+            // staying unzoned like a school's (the high office zone grows skyscrapers, which a campus does not have).
+            var zoneCampuses = _activeGenerateOptions?.ZoneCampuses ?? false;
+            OsmZoneKind Effective(OsmZoneArea a) => zoneCampuses && a.Campus ? OsmZoneKind.OfficeLow : a.Kind;
             bool NoZoneAt(float2 p) =>
-                buildings.Find(p, a => a.Kind == OsmZoneKind.NoZone) != null || land.Find(p)?.Kind == OsmZoneKind.NoZone;
+                buildings.Find(p, a => Effective(a) == OsmZoneKind.NoZone) != null || (land.Find(p) is OsmZoneArea l && Effective(l) == OsmZoneKind.NoZone);
 
             using var blocks = ZoneCells.QueryBlocks(EntityManager);
 
@@ -178,10 +184,11 @@ namespace cs2_osm_importer
                         {
                             foreach (var p in new[] { c, c + right * 2.5f, c - right * 2.5f })
                             {
-                                var b = buildings.Find(p, a => a.Kind != OsmZoneKind.NoZone);
+                                var b = buildings.Find(p, a => Effective(a) != OsmZoneKind.NoZone);
                                 if (b != null)
                                 {
-                                    column.Kind = b.Kind;
+                                    column.Kind = Effective(b);
+                                    column.Campus = zoneCampuses && b.Campus;
                                     break;
                                 }
                             }
@@ -192,7 +199,11 @@ namespace cs2_osm_importer
                     if (column.Kind == null)
                     {
                         for (var y = 0; y < math.min(2, column.Depth) && column.Kind == null; y++)
-                            column.Kind = land.Find(ZoneUtils.GetCellPosition(block, new int2(x, y)).xz)?.Kind;
+                            if (land.Find(ZoneUtils.GetCellPosition(block, new int2(x, y)).xz) is OsmZoneArea landArea)
+                            {
+                                column.Kind = Effective(landArea);
+                                column.Campus = zoneCampuses && landArea.Campus;
+                            }
                     }
                     columns.Add(column);
                 }
@@ -254,6 +265,9 @@ namespace cs2_osm_importer
                     .Select(c => new ZoneColumnRecord { Front = c.Front, Kind = c.Kind.Value, Depth = (byte)c.Depth }).ToList()
                 : columns.Select(c => new ZoneColumnRecord { Front = c.Front, Kind = OsmZoneKind.NoZone, Depth = (byte)c.Depth }).ToList();
             _zonedColumns = zone ? records : new List<ZoneColumnRecord>();
+            _campusFronts = zone
+                ? columns.Where(c => c.Campus && (c.Kind == OsmZoneKind.OfficeLow || c.Kind == OsmZoneKind.OfficeHigh)).Select(c => c.Front).ToList()
+                : new List<float2>();
             var zoneTypes = ZoneCells.ResolveZoneTypes(EntityManager, _prefabSystem);
             var zonedCells = ZoneCells.Apply(EntityManager, blocks, records, zoneTypes, out _, out var blocksTouched);
             string file;

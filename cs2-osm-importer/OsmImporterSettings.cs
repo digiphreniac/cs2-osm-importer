@@ -287,6 +287,9 @@ namespace cs2_osm_importer
         public bool DefaultServicesHealth { get; set; } = true;
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultZoneCampuses { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
         public bool DefaultServicesFirePolice { get; set; } = true;
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
@@ -401,6 +404,7 @@ namespace cs2_osm_importer
             DefaultGenerateServices = false;
             DefaultGenerateUtilities = true;
             DefaultServicesEducation = true;
+            DefaultZoneCampuses = true;
             DefaultServicesHealth = true;
             DefaultServicesFirePolice = true;
             DefaultServicesAdminPost = true;

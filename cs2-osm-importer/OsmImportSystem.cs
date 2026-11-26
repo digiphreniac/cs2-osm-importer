@@ -1038,6 +1038,13 @@ namespace cs2_osm_importer
                         return;
                     }
 
+                    // Campus office buildings on the zoned university land: the service step runs a second time.
+                    if (ArmCampusPass())
+                    {
+                        _applyWaitFrames = 0;
+                        return;
+                    }
+
                     // Essential services for the housing just zoned (water, sewage, garbage, death care, police, fire).
                     if (ProcessEssentialsStep())
                     {

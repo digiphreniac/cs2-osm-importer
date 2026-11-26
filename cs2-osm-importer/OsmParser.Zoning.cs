@@ -39,6 +39,8 @@ namespace cs2_osm_importer
         private const float ZoneMinBuildingArea = 30f;
         // Buildings that keep their land unzoned (schools...) only do so from this footprint; smaller ones are ignored.
         private const float ZoneNoZoneMinArea = 150f;
+        // A mapped campus building at least this big (m2) is a place for an office building.
+        private const float CampusHallMinArea = 250f;
 
         private static readonly HashSet<string> LowHouseTypes = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -128,11 +130,11 @@ namespace cs2_osm_importer
 
             // 1. Land-use areas and unzoned land (ways and multipolygons).
             var landuse = new List<OsmZoneArea>();
-            void AddArea(long id, OsmZoneKind kind, List<float2> ring)
+            void AddArea(long id, OsmZoneKind kind, List<float2> ring, Dictionary<string, string> areaTags)
             {
                 if (ring == null)
                     return;
-                var area = new OsmZoneArea { Id = id, Kind = kind, IsBuilding = false, AreaSquareMeters = ParkingGeometry.SignedArea(ring) };
+                var area = new OsmZoneArea { Id = id, Kind = kind, IsBuilding = false, AreaSquareMeters = ParkingGeometry.SignedArea(ring), Campus = IsCampus(areaTags) };
                 area.Ring.AddRange(ring);
                 landuse.Add(area);
             }
@@ -163,7 +165,7 @@ namespace cs2_osm_importer
                     continue;
                 }
                 if (LandZoneKind(tags) is OsmZoneKind kind)
-                    AddArea(id, kind, Ring(ids));
+                    AddArea(id, kind, Ring(ids), tags);
                 if (ServiceKindOf(tags) is OsmServiceKind serviceKind)
                     AddServiceSite(id, serviceKind, tags, Ring(ids));
             }
@@ -203,7 +205,7 @@ namespace cs2_osm_importer
                         else
                         {
                             if (landKind != null)
-                                AddArea(relationId, landKind.Value, Ring(ring));
+                                AddArea(relationId, landKind.Value, Ring(ring), tags);
                             if (serviceKind != null)
                                 AddServiceSite(relationId, serviceKind.Value, tags, Ring(ring));
                         }
@@ -245,7 +247,7 @@ namespace cs2_osm_importer
                 var area = ParkingGeometry.SignedArea(ring);
                 if (area < ZoneMinBuildingArea)
                     continue;
-                var z = new OsmZoneArea { Id = w.Id, IsBuilding = true, AreaSquareMeters = area };
+                var z = new OsmZoneArea { Id = w.Id, IsBuilding = true, AreaSquareMeters = area, Campus = IsCampus(w.Tags) };
                 z.Ring.AddRange(ring);
                 buildings.Add((z, w.Tags, Levels(w.Tags)));
             }
@@ -288,6 +290,21 @@ namespace cs2_osm_importer
             }
             BuildServiceAreas(services, buildings.Select(x => x.Area).ToList(), document, pointsWithoutBuilding);
 
+            // Each mapped campus building is a place for an office building (ZoneCampuses places them where a street is in reach).
+            var halls = 0;
+            foreach (var (area, tags, _) in buildings)
+            {
+                if (!area.Campus || area.AreaSquareMeters < CampusHallMinArea)
+                    continue;
+                tags.TryGetValue("name", out var hallName);
+                var hall = new OsmServiceArea { Id = area.Id, Kind = OsmServiceKind.CampusOffice, Name = hallName ?? string.Empty, IsSite = false };
+                hall.Ring.AddRange(area.Ring);
+                document.ServiceAreas.Add(hall);
+                halls++;
+            }
+            if (halls > 0)
+                Mod.log.Info($"Services: {halls} campus buildings kept as places for office buildings.");
+
             var counts = new Dictionary<OsmZoneKind, int>();
             var unknown = 0;
             foreach (var (area, tags, levels) in buildings)
@@ -311,6 +328,14 @@ namespace cs2_osm_importer
             Mod.log.Info($"Zoning: {buildings.Count} buildings read, {buildings.Count - unknown} with a zone (" +
                          string.Join(", ", counts.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value}")) +
                          $"), {unknown} with no use recorded; {landuse.Count} land-use areas, {pois.Count} shop/office points.");
+        }
+
+        /// <summary>A university or college building or grounds (not a school): the land ZoneCampuses zones for offices.</summary>
+        private static bool IsCampus(Dictionary<string, string> tags)
+        {
+            if (tags.TryGetValue("amenity", out var amenity) && (amenity == "university" || amenity == "college"))
+                return true;
+            return tags.TryGetValue("building", out var building) && (building == "university" || building == "college");
         }
 
         private static float Levels(Dictionary<string, string> tags)

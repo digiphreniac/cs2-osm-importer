@@ -126,6 +126,7 @@ namespace cs2_osm_importer
             ("services", "OsmImporter.Label.GenerateServices", "Service buildings"),
             ("utilities", "OsmImporter.Label.GenerateUtilities", "Power and water"),
             ("servicesEducation", "OsmImporter.Label.ServicesEducation", "Schools and universities"),
+            ("zoneCampuses", "OsmImporter.Label.ZoneCampuses", "Zone university campuses"),
             ("servicesHealth", "OsmImporter.Label.ServicesHealth", "Hospitals, clinics and cemeteries"),
             ("servicesFirePolice", "OsmImporter.Label.ServicesFirePolice", "Fire, police and prisons"),
             ("servicesAdminPost", "OsmImporter.Label.ServicesAdminPost", "Town halls and post offices"),
@@ -661,6 +662,7 @@ namespace cs2_osm_importer
                 GenerateServices = IsRoadUpgradeSelected("services"),
                 GenerateUtilities = IsRoadUpgradeSelected("utilities"),
                 ServicesEducation = IsRoadUpgradeSelected("servicesEducation"),
+                ZoneCampuses = IsRoadUpgradeSelected("zoneCampuses"),
                 ServicesHealth = IsRoadUpgradeSelected("servicesHealth"),
                 ServicesFirePolice = IsRoadUpgradeSelected("servicesFirePolice"),
                 ServicesAdminPost = IsRoadUpgradeSelected("servicesAdminPost"),
@@ -817,6 +819,7 @@ namespace cs2_osm_importer
                 h = h * 31 + (s.DefaultGenerateServices ? 1 : 0);
                 h = h * 31 + (s.DefaultGenerateUtilities ? 1 : 0);
                 h = h * 31 + (s.DefaultServicesEducation ? 1 : 0);
+                h = h * 31 + (s.DefaultZoneCampuses ? 1 : 0);
                 h = h * 31 + (s.DefaultServicesHealth ? 1 : 0);
                 h = h * 31 + (s.DefaultServicesFirePolice ? 1 : 0);
                 h = h * 31 + (s.DefaultServicesAdminPost ? 1 : 0);
@@ -922,6 +925,7 @@ namespace cs2_osm_importer
                 _roadUpgradeSelections["services"] = settings.DefaultGenerateServices;
                 _roadUpgradeSelections["utilities"] = settings.DefaultGenerateUtilities;
                 _roadUpgradeSelections["servicesEducation"] = settings.DefaultServicesEducation;
+                _roadUpgradeSelections["zoneCampuses"] = settings.DefaultZoneCampuses;
                 _roadUpgradeSelections["servicesHealth"] = settings.DefaultServicesHealth;
                 _roadUpgradeSelections["servicesFirePolice"] = settings.DefaultServicesFirePolice;
                 _roadUpgradeSelections["servicesAdminPost"] = settings.DefaultServicesAdminPost;

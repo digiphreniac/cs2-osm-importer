@@ -136,6 +136,8 @@ namespace cs2_osm_importer
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultGenerateServices]", "Default state for the service buildings toggle: places OSM schools, hospitals, fire and police stations, town halls and post offices as the best-fitting vanilla service building. A city pays upkeep for each from the start." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesEducation]", "Default: schools and universities" },
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesEducation]", "Default state for the schools toggle under service buildings." },
+            { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultZoneCampuses]", "Default: zone university campuses" },
+            { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultZoneCampuses]", "Default state for the zone campuses toggle: university and college land is zoned for offices (needs zoning) instead of staying empty like a school's, so the campus fills with buildings as the city grows." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesHealth]", "Default: hospitals, clinics and cemeteries" },
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesHealth]", "Default state for the health toggle under service buildings." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultServicesFirePolice]", "Default: fire, police and prisons" },

@@ -34,12 +34,18 @@ namespace cs2_osm_importer
     /// </summary>
     public partial class OsmImportSystem
     {
-        private enum ServiceStep { NotStarted, Settling, Queueing, WaitingForApply, Done }
+        private enum ServiceStep { NotStarted, Deleting, Settling, Queueing, WaitingForApply, Done }
 
         // Full Seattle exited silently twice while the game applied every service building, with its sub-nets, and the
         // deletions under them in one frame (at 19 GB). The deletions go first, then the buildings in small batches.
         private const int ServiceBuildingsPerFrame = 16;
         private const int ServiceDeleteSettleFrames = 10;
+        // The planned deletions (thousands of campus paths and driveways on full Seattle) go in small batches with a few
+        // frames between: all in one frame, the game stalled for 11 s and then exited silently in most runs.
+        private const int ServiceDeletesPerFrame = 100;
+        private const int ServiceDeleteGapFrames = 4;
+        private List<Entity> _serviceDeletes = new List<Entity>();
+        private int _serviceDeleteIndex;
         private PlacementContext _servicePlan;
         private int _serviceQueueIndex;
 
@@ -81,6 +87,9 @@ namespace cs2_osm_importer
         // A service mapped only as a building may stand this far from the mapped building's middle when the vanilla one
         // cannot cover it (the lot is smaller than the vanilla building and a street runs through it).
         private const float ServiceBuildingMaxMove = 45f;
+        // Along the streets inside a big campus: spacing of the spots tried, and how many (middle of the site first).
+        private const float ServiceInteriorStep = 24f;
+        private const int ServiceInteriorSpots = 160;
 
         // How far a utility building's centre may stand from its mapped position: small ones (towers, pumps, turbines)
         // and big ones (plants).
@@ -101,6 +110,8 @@ namespace cs2_osm_importer
             _serviceWaitFrames = 0;
             _serviceSettleFrames = 0;
             _serviceDefinitions.Clear();
+            _campusPass = false;
+            _campusArmed = false;
         }
 
         private IEnumerable<Entity> TakeGeneratedServices()
@@ -136,20 +147,46 @@ namespace cs2_osm_importer
                 {
                     case ServiceStep.NotStarted:
                         _serviceStep = ServiceStep.Done;
-                        if (!((_activeGenerateOptions?.GenerateServices ?? false) || (_activeGenerateOptions?.GenerateUtilities ?? false)) ||
-                            _document == null || _document.ServiceAreas.Count == 0)
+                        // The first pass places the service buildings; a second pass, armed after zoning, places the campus
+                        // office buildings on the zoned land (OsmImportSystem.Campus).
+                        var wantServices = !_campusPass && ((_activeGenerateOptions?.GenerateServices ?? false) || (_activeGenerateOptions?.GenerateUtilities ?? false)) &&
+                                           _document != null && _document.ServiceAreas.Count > 0;
+                        var wantCampus = _campusPass && CampusBuildingsWanted;
+                        if (!wantServices && !wantCampus)
                             return false;
-                        var services = _document.ServiceAreas.Where(s => ServiceGroupSelected(OsmParser.ServiceGroup(s.Kind))).ToList();
-                        if (services.Count == 0)
+                        var services = wantServices
+                            ? _document.ServiceAreas.Where(s => s.Kind != OsmServiceKind.CampusOffice && ServiceGroupSelected(OsmParser.ServiceGroup(s.Kind))).ToList()
+                            : wantCampus
+                                ? _document.ServiceAreas.Where(s => s.Kind == OsmServiceKind.CampusOffice).ToList()
+                                : new List<OsmServiceArea>();
+                        if (services.Count == 0 && !wantCampus)
                             return false;
-                        SetStatus(LF("OsmImporter.Status.BuildingServices", "Placing {0} public service buildings...", services.Count));
+                        SetStatus(wantCampus ? L("OsmImporter.Status.BuildingCampus", "Placing campus buildings...") : LF("OsmImporter.Status.BuildingServices", "Placing {0} public service buildings...", services.Count));
                         _servicePlan = QueueServices(services);
                         if (_servicePlan.Buildings.Count == 0)
                             return false;
-                        ApplyPlannedDeletes(_servicePlan);
-                        _serviceStep = ServiceStep.Settling;
+                        _serviceDeletes = OrderedPlannedDeletes(_servicePlan);
+                        _serviceDeleteIndex = 0;
+                        _serviceStep = ServiceStep.Deleting;
                         _serviceWaitFrames = 0;
                         _serviceQueueIndex = 0;
+                        return true;
+
+                    case ServiceStep.Deleting:
+                        if (_serviceWaitFrames > 0)
+                        {
+                            _serviceWaitFrames--;
+                            return true;
+                        }
+                        _serviceDeleteIndex = DeletePlannedBatch(_serviceDeletes, _serviceDeleteIndex, ServiceDeletesPerFrame);
+                        if (_serviceDeleteIndex < _serviceDeletes.Count)
+                        {
+                            _serviceWaitFrames = ServiceDeleteGapFrames;
+                            return true;
+                        }
+                        _serviceDeletes = new List<Entity>();
+                        _serviceStep = ServiceStep.Settling;
+                        _serviceWaitFrames = 0;
                         return true;
 
                     case ServiceStep.Settling:
@@ -278,6 +315,15 @@ namespace cs2_osm_importer
             if (missing.Count > 0)
                 Mod.log.Warn($"Services: vanilla buildings not found: {string.Join(", ", missing.Distinct())}.");
 
+            // Zone university campuses: office buildings on the zoned campus land share this plan (OsmImportSystem.Campus).
+            var campusPrefabs = _campusPass && CampusBuildingsWanted ? FindCampusPrefabs() : new List<CampusPrefab>();
+            foreach (var c in campusPrefabs)
+                _servicePrefabs.Add(c.Prefab);
+            if (campusPrefabs.Count > 0)
+                prefabsByKind[OsmServiceKind.CampusOffice] = campusPrefabs
+                    .Select(c => (c.Prefab, EntityManager.GetComponentData<ObjectGeometryData>(c.Prefab).m_Size.xz))
+                    .OrderByDescending(c => c.Item2.x * c.Item2.y).ToList();
+
             _serviceBaselineBuildings = new HashSet<Entity>();
             foreach (var p in _servicePrefabs)
                 _serviceBaselineBuildings.UnionWith(QueryEntitiesWithPrefab(p, ComponentType.ReadOnly<ObjectTransform>()));
@@ -292,6 +338,8 @@ namespace cs2_osm_importer
                 var candidates = prefabsByKind.TryGetValue(service.Kind, out var c) ? c : null;
                 if (candidates == null || candidates.Count == 0)
                     continue;
+                if (service.Kind == OsmServiceKind.CampusOffice)
+                    candidates = CampusCandidates(service, candidates);
                 var prefab = PlaceOnSite(ctx, service, candidates, out var reason, out _);
                 if (prefab == Entity.Null)
                 {
@@ -307,10 +355,39 @@ namespace cs2_osm_importer
                 counts[prefabName] = counts.TryGetValue(prefabName, out var k) ? k + 1 : 1;
             }
 
+            if (campusPrefabs.Count > 0)
+            {
+                var campusPlanned = PlanCampusBuildings(ctx, campusPrefabs);
+                _queuedServices += campusPlanned;
+                Mod.log.Info($"Campus: {campusPlanned} office buildings planned on zoned campus land ({campusPrefabs.Count} office prefabs, {_campusFronts.Count} campus columns).");
+            }
+
             Mod.log.Info($"Services: {_queuedServices} of {services.Count} public services placed ({string.Join(", ", counts.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}); " +
                          $"not placed: {(skipped.Count == 0 ? "none" : string.Join(", ", skipped.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}")))}; " +
                          $"{ctx.RemovedEdges} campus driveway, path and lot aisle edges and {ctx.RemovedObjects} parking lots, garages and park buildings under them removed.");
             return ctx;
+        }
+
+        /// <summary>What the plan deletes, in the order that is safe in batches: objects, then edges, then the nodes they leave.</summary>
+        private List<Entity> OrderedPlannedDeletes(PlacementContext ctx)
+        {
+            var all = ctx.Deletes.Where(x => EntityManager.Exists(x) && !EntityManager.HasComponent<Deleted>(x)).Distinct().ToList();
+            int Rank(Entity e) => EntityManager.HasComponent<Edge>(e) ? 1 : EntityManager.HasComponent<Game.Net.Node>(e) ? 2 : 0;
+            return all.OrderBy(Rank).ToList();
+        }
+
+        /// <summary>Marks up to <paramref name="count"/> of the entities from <paramref name="start"/> Deleted; returns the next index.</summary>
+        private int DeletePlannedBatch(List<Entity> entities, int start, int count)
+        {
+            var end = Math.Min(entities.Count, start + count);
+            var batch = entities.Skip(start).Take(end - start).Where(e => EntityManager.Exists(e) && !EntityManager.HasComponent<Deleted>(e)).ToArray();
+            if (batch.Length > 0)
+                using (var array = new Unity.Collections.NativeArray<Entity>(batch, Unity.Collections.Allocator.Temp))
+                {
+                    EntityManager.AddComponent<Deleted>(array);
+                    EntityManager.AddComponent<Updated>(array);
+                }
+            return end;
         }
 
         /// <summary>Deletes what the planned buildings replace (one frame).</summary>
@@ -477,6 +554,35 @@ namespace cs2_osm_importer
             }
             var rect = ParkingGeometry.MinAreaRectangle(service.Ring);
             var frontages = streets.FindFrontages(rect);
+            // A big campus (a university or college with its own streets) has no street along its outline that a building could
+            // face, or none with room: its buildings stand along the streets inside it. Spots every ServiceInteriorStep metres
+            // along each street in or at the site, on both sides, middle of the site first. Gap -1 marks such an exact spot.
+            if (service.IsSite && takeOver)
+            {
+                var b = ParkingGeometry.Bounds(service.Ring);
+                var interior = new List<(float2 Front, float2 Outside, float Gap)>();
+                foreach (var seg in streets.Near(new float2(b.x, b.y) - 20f, new float2(b.z, b.w) + 20f))
+                {
+                    if (seg.Half <= 0f)
+                        continue;
+                    var length = math.distance(seg.A, seg.B);
+                    var dir = length > 0.01f ? (seg.B - seg.A) / length : float2.zero;
+                    if (length < 0.01f)
+                        continue;
+                    var n = new float2(-dir.y, dir.x);
+                    for (var t = ServiceInteriorStep * 0.5f; t < length; t += ServiceInteriorStep)
+                    {
+                        var p = seg.A + dir * t;
+                        if (!OnSite(p))
+                            continue;
+                        foreach (var sign in new[] { 1f, -1f })
+                            interior.Add((-n * sign, p + n * (sign * (seg.Half + 0.3f)), -1f));
+                    }
+                }
+                var siteMiddle = ParkingGeometry.Centroid(service.Ring);
+                interior = interior.Distinct().OrderBy(f => math.distancesq(f.Outside, siteMiddle)).Take(ServiceInteriorSpots).ToList();
+                frontages.AddRange(interior);
+            }
             if (frontages.Count == 0)
                 return "no street in front";
             var centroid = ParkingGeometry.Centroid(service.Ring);
@@ -500,7 +606,7 @@ namespace cs2_osm_importer
                     Fail(1, "its vanilla building is unique and already placed");
                     continue;
                 }
-                foreach (var (front, outside, _) in frontages)
+                foreach (var (front, outside, gap) in frontages)
                 {
                     var side = new float2(front.y, -front.x);
                     // Along this side of the outline: from the outline's middle and both ends to the nearest street point.
@@ -508,15 +614,18 @@ namespace cs2_osm_importer
                     var latMiddle = math.dot(rect.Center - outside, side);
                     var room = math.max(0f, (along - size.x) * 0.5f);
                     // The middle first, then outwards every 16 m to both ends, then the street point itself.
-                    var laterals = new List<float> { latMiddle };
-                    for (var off = 16f; off < room; off += 16f)
+                    var laterals = new List<float> { 0f };
+                    if (gap >= 0f)
                     {
-                        laterals.Add(latMiddle - off);
-                        laterals.Add(latMiddle + off);
+                        laterals.Insert(0, latMiddle);
+                        for (var off = 16f; off < room; off += 16f)
+                        {
+                            laterals.Add(latMiddle - off);
+                            laterals.Add(latMiddle + off);
+                        }
+                        laterals.Add(latMiddle - room);
+                        laterals.Add(latMiddle + room);
                     }
-                    laterals.Add(latMiddle - room);
-                    laterals.Add(latMiddle + room);
-                    laterals.Add(0f);
                     // Spots beside a street that crosses the grounds are added as the search meets it (below).
                     for (var lateralIndex = 0; lateralIndex < laterals.Count; lateralIndex++)
                     {
