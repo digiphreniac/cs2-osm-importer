@@ -476,6 +476,8 @@ namespace cs2_osm_importer
             objects.AddRange(TakeGeneratedParks());
             // Service buildings (with their own paths and areas).
             objects.AddRange(TakeGeneratedServices());
+            // Bus and tram stops (also deleted with their streets; taken here so none is left on a kept street).
+            objects.AddRange(TakeGeneratedTransit());
             // Transformer stations; the power lines and pipes are deleted with the roads.
             objects.AddRange(TakeGeneratedUtilityObjects());
             _generatedEdgeEntities.UnionWith(TakeGeneratedUtilityEdges());

@@ -43,6 +43,7 @@
   "OsmImporter.Label.TransitStops": "Stops and stations",
   "OsmImporter.Label.TransitLines": "Transit lines",
   "OsmImporter.Status.BuildingParkingLots": "Building {0} parking lots...",
+  "OsmImporter.Status.PlacingTransitStops": "Placing {0} bus and tram stops...",
   "OsmImporter.Status.BuildingParks": "Building {0} parks...",
   "OsmImporter.Status.BuildingServices": "Placing {0} public service buildings...",
   "OsmImporter.Status.BuildingCampus": "Placing campus buildings...",
