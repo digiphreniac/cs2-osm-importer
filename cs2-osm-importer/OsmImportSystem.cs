@@ -1045,25 +1045,25 @@ namespace cs2_osm_importer
                         return;
                     }
 
-                    if (!_generationReadyLogged)
-                    {
-                        _generationReadyLogged = true;
-                        // Road and roundabout definitions the game applied but left in place (see CountUnprocessedDefinitions).
-                        var cleared = DestroyProcessedDefinitions(SessionDefinitions());
-                        RefreshGeneratedEdges();
-                        DrainEditorXP();
                     if (!_generationReadyLogged && _lakeSettleFrames < LakeTerrainSettleFrames)
                     {
                         _lakeSettleFrames++;
                         return;
                     }
 
-                        // Parking lot entrances split streets after the road upgrades: their new pieces and the junctions they
-                        // form need the same crosswalk trim (a path join split by a lot entrance kept both crosswalks).
-                        if (_activeGenerateOptions == null || _activeGenerateOptions.GenerateCrosswalks)
+                    if (!_generationReadyLogged)
+                    {
+                        _generationReadyLogged = true;
                         // Lakes last: their level and the check that they hold their water go by the finished terrain
                         // (the roads cut into rims and slopes), and they keep rising after the import is complete.
                         ProcessLakeStep();
+                        // Road and roundabout definitions the game applied but left in place (see CountUnprocessedDefinitions).
+                        var cleared = DestroyProcessedDefinitions(SessionDefinitions());
+                        RefreshGeneratedEdges();
+                        DrainEditorXP();
+                        // Parking lot entrances split streets after the road upgrades: their new pieces and the junctions they
+                        // form need the same crosswalk trim (a path join split by a lot entrance kept both crosswalks).
+                        if (_activeGenerateOptions == null || _activeGenerateOptions.GenerateCrosswalks)
                         {
                             var trimmed = new HashSet<Entity>();
                             TrimMinorJunctionCrosswalks(trimmed);
@@ -5630,13 +5630,6 @@ namespace cs2_osm_importer
             return 0f;
         }
 
-        // Ground heights ignore narrow spikes: some heightmaps are surface models that include towers (Queen Anne's TV
-        // towers in the Seattle heightmap: about 15 m wide, up to 444 m on ground at 80 m, with flanks: about 32 m wide in all), and roads
-        // crossing one were lifted onto it. A point more than SpikeThresholdMeters above the median of a 7 x 7 grid
-        // SpikeGridMeters apart around it takes the median, if the cells that high are few (a narrow feature). The top of a
-        // real bluff or slope has about half the grid that high, so it never counts.
-        private const float SpikeThresholdMeters = 5f;
-        private const float SpikeGridMeters = 12f;
         /// <summary>The terrain height the water simulation sees: no spike removal. Lakes go by this, not by
         /// SampleTerrainHeight: a narrow rim (a reservoir wall) counts as a spike there and the lake level and the spill
         /// check were taken from ground that is not there.</summary>
@@ -5647,6 +5640,13 @@ namespace cs2_osm_importer
             return SampleTerrainHeight(position);
         }
 
+        // Ground heights ignore narrow spikes: some heightmaps are surface models that include towers (Queen Anne's TV
+        // towers in the Seattle heightmap: about 15 m wide, up to 444 m on ground at 80 m, with flanks: about 32 m wide in all), and roads
+        // crossing one were lifted onto it. A point more than SpikeThresholdMeters above the median of a 7 x 7 grid
+        // SpikeGridMeters apart around it takes the median, if the cells that high are few (a narrow feature). The top of a
+        // real bluff or slope has about half the grid that high, so it never counts.
+        private const float SpikeThresholdMeters = 5f;
+        private const float SpikeGridMeters = 12f;
         private const int SpikeMaxHighCells = 15;
         private int _despikedSamples;
         private readonly float[] _spikeGrid = new float[49];
