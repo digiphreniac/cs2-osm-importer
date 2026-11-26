@@ -5,16 +5,22 @@
   <!--Name of the mod to display to players-->
   <DisplayName Value="OSM Importer" />
   <!--Short description of the mod-->
-  <ShortDescription Value="Import OpenStreetMap data and generate roads into Cities Skylines 2" />
+  <ShortDescription Value="Import OpenStreetMap data into Cities Skylines 2: roads, rail, parks, lakes, zoning and more" />
   <!--Long description of the mod. Single line or multi line. Supports minimal markdown subset-->
   <!--LongDescription Value="This is a long description" /-->
   <LongDescription>
-## This mod is a work in progress!
-The roads (especially roads that are elevated) are generating incorrectly.
-		
-<br />
+A **Cities: Skylines 2** mod that imports real-world data from **[OpenStreetMap](https://wiki.openstreetmap.org/wiki/About_OpenStreetMap) (OSM)** XML files and generates it inside the game world. It builds the road network, and it can also add rail, parks, lakes, zoning and more, so you can start a city on a real place.
 
-A **Cities: Skylines 2** mod that imports real-world road network data from **[OpenStreetMap](https://wiki.openstreetmap.org/wiki/About_OpenStreetMap) (OSM)** XML files and procedurally generates the corresponding road networks inside the game world.
+This mod is still rough in places. The known issues are listed in the [README on GitHub](https://github.com/digiphreniac/cs2-osm-importer#known-issues).
+
+
+## What it generates
+- Roads of every type from motorways to footpaths, with names, junctions, roundabouts, crosswalks and bike lanes
+- Bridges and tunnels
+- Railways, light rail and street trams
+- Parks, parking lots, lakes and piers
+- Zoning based on what OSM says about the land (optional)
+- Public services such as schools, hospitals and fire stations, plus power and water connections to the map edge (optional)
 
 
 ## Usage
@@ -23,7 +29,7 @@ OSM data can be downloaded from a variety of sources. \
 I recommend [terraining.ateliernonta.com](https://terraining.ateliernonta.com) (see the [GitHub repo](https://github.com/nonta1234/terraining-heightmap-generator#readme) for details).
 
 #### Note
-A matching heightmap from [terraining.ateliernonta.com](https://terraining.ateliernonta.com) can improve results.
+You should also get the matching heightmap from [terraining.ateliernonta.com](https://terraining.ateliernonta.com). Import it in the editor and set the sea level **before** generating. Lakes only fill where the heightmap has a lake bed.
 
 [Learn more about heightmaps in Cities Skylines II](https://cs2.paradoxwikis.com/Map_Creation#Heightmaps)
 
@@ -41,11 +47,20 @@ To prioritize important roads, optionally set **Priority roads file** to a `.txt
 #### Note
 Loading may freeze the game for a few seconds while the file is parsed.
 
-### 5. Generate roads
-Choose which loaded road types to generate, then click **Generate Roads**.
+### 5. Generate
+Choose which loaded road types to generate and which extras to include (parks, lakes, zoning and so on), then click **Generate Roads**.
 
 #### Note
-Generation can take some time, especially for dense road networks.
+Generation can take some time, especially for a whole city. Full Seattle takes about two minutes for the roads. The lakes then keep filling for a few minutes, and the panel shows "Lakes filling" until they are done. Wait for that to go away before saving the map.
+
+### 6. Save the map and start a city
+Save the map in the editor and start a new city on it. Zoning is applied when the city starts.
+
+
+
+### Credits
+* OSM Map data is &#169; [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the ODbL. \
+* [Find It](https://mods.paradoxplaza.com/mods/77240/Windows) was a big help during development.
 
 
 ### Feedback
@@ -55,24 +70,24 @@ Please look at the existing issues before creating one to avoid creating duplica
   <!--Thumbnail-->
   <Thumbnail Value="Properties/Thumbnail.png" />
   <!--Screenshot, can be set multiple times-->
-<!--  <Screenshot Value="" />-->
-  <Screenshot Value="Properties/Seattle.png" />
-  <Screenshot Value="Properties/Example-Seattle_before.png" />
-  <Screenshot Value="Properties/Example-Seattle_after.png" />
-  <Screenshot Value="Properties/mod_toggle_button.png" />
-<!--  <Screenshot Value="Properties/mod_tool_menu.png" />-->
-    <Screenshot Value="Properties/mod_tool_menu_p1.png" />
-    <Screenshot Value="Properties/mod_tool_menu_p2.png" />
-  
-<!--  <Screenshot Value="Properties/Example-Seattle_before.png" />-->
+  <Screenshot Value="Properties/01-new-york-osm-data-to-game.jpg" />
+  <Screenshot Value="Properties/02-new-york-central-park.jpg" />
+  <Screenshot Value="Properties/03-new-york-upper-west-side.jpg" />
+  <Screenshot Value="Properties/04-mod-panel.jpg" />
+  <Screenshot Value="Properties/05-seattle-osm-data-to-game.jpg" />
+  <Screenshot Value="Properties/06-seattle-i5-portage-bay.jpg" />
+  <Screenshot Value="Properties/07-seattle-neighbourhoods.jpg" />
+  <Screenshot Value="Properties/08-seattle-i5-and-university-district.jpg" />
+  <Screenshot Value="Properties/09-seattle-streets-and-water-towers.jpg" />
+  <Screenshot Value="Properties/10-seattle-city-overview.jpg" />
   <!--Tag, can be set multiple times-->
   <Tag Value="Code Mod" />
   <!--Link to the forum post where the mod can be discussed-->
   <ForumLink Value="" />
   <!--Version of the mod-->
-  <ModVersion Value="1.1.0" />
+  <ModVersion Value="2.0.0" />
   <!--Recommended version of the base game to use the mod-->
-  <GameVersion Value="1.0.*" />
+  <GameVersion Value="1.6.*" />
   <!--Dependency for the mod, can be set multiple times-->
   <Dependency Id="74417" />
   <!-- "UnifiedIconLibrary" -->
@@ -81,12 +96,26 @@ Please look at the existing issues before creating one to avoid creating duplica
   <!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
   <RequiredDLC Value="" />
   <!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
-  <ChangeLog Value="Add feedback/support links" />
-  <!--<ChangeLog>
-	</ChangeLog>-->
+  <ChangeLog>
+## 2.0.0: from roads to whole cities
+**Improvements and Fixes**
+- Support improved for most OSM road types
+- Optimization efforts to reduce memory usage and improve performance
+- Bridges and tunnels use realistic heights and grades, with room for what passes under them
+- Cleaner junctions and crosswalks (eliminating tiny gaps between roads)
+- Roundabouts improved to build as game roundabouts
+
+**New**
+- Added ability to generate zoning from OSM data
+- Added ability to generate special buildings (public services) from OSM data, including schools, hospitals, fire and police stations
+- Added ability to import parking lots and piers from OSM data
+- Added support for more OSM land use types, including parks, lakes, piers and shore paths
+- Added support for some road upgrades, including bike lanes from mapped bike tracks
+- Added support for essential services: Power lines, transformer stations and water and sewage pipes (still experimental)
+</ChangeLog>
   <!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
   <ExternalLink Type="github" Url="https://github.com/digiphreniac/cs2-osm-importer" />
   <ExternalLink Type="buymeacoffee" Url="https://buymeacoffee.com/digiphreniac" />
   <!--Supported values Public, Private, Unlisted-->
-  <AccessLevel Value="Unlisted" />
+  <AccessLevel Value="Public" />
 </Publish>

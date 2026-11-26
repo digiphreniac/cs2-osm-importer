@@ -1,9 +1,33 @@
 # cs2-osm-importer
 
-A **Cities: Skylines 2** mod that imports real-world road network data from **[OpenStreetMap](https://wiki.openstreetmap.org/wiki/About_OpenStreetMap) (OSM)** XML files and procedurally generates the corresponding road networks inside the game world.
+A **Cities: Skylines 2** mod that imports real-world data from **[OpenStreetMap](https://wiki.openstreetmap.org/wiki/About_OpenStreetMap) (OSM)** XML files and generates it inside the game world. It builds the road network, and it can also add rail, parks, lakes, zoning and more, so you can jumpstart rebuilding your favorite cities.
+
+![Comparison of mapped OSM data and the generated Cities: Skylines2 map of New York](cs2-osm-importer/Properties/01-new-york-osm-data-to-game.jpg)
+
+## What it generates
+- Roads of every type
+- Pedestrian pathways
+- Bridges and tunnels
+- Railways, light rail and street trams
+
+### Extras (optional)
+- Parks, parking lots, lakes and piers
+- Land zoning (Note this data is not always reliable in OSM)
+- Public services (i.e., schools, hospitals, fire stations)
+
+|                                                          New York                                                           |
+|:---------------------------------------------------------------------------------------------------------------------------:|
+| ![A game of NYC (Central Park) started with the OSM importer mod](cs2-osm-importer/Properties/02-new-york-central-park.jpg) |
+
+|                                                      Seattle                                                      |
+|:-----------------------------------------------------------------------------------------------------------------:|
+| ![A game of Seattle started with the OSM importer mod](cs2-osm-importer/Properties/07-seattle-neighbourhoods.jpg) |
 
 #### Dependencies
 * Unified Icon Library
+* I18n EveryWhere
+
+Map data: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL).
 
 ## Usage
 ### 1. Download OSM Data
@@ -31,19 +55,23 @@ Use **OSM file path** to pick your `.osm` file. Adjust options if needed, then c
 To prioritize important roads, optionally set **Priority roads file** to a `.txt` file with one road name per line. Matching roads are imported first, but only when their road type is selected in the import filter.
 
 > [!NOTE]
-> Loading may freeze the game for a few seconds while the file is parse.
+> Loading may freeze the game for a few seconds while the file is parsed.
 
 ### 5. Generate roads
 Choose which loaded road types to generate, then click **Generate Roads**.
 
 > [!NOTE]
-> Generation can take some time, especially for dense road networks.
+> Generation can take some time, especially for a whole city. Full Seattle (about 47,000 mapped ways) takes about two minutes for the roads, then the lakes keep filling for a few minutes and the panel shows "Lakes filling" until they are done. Wait for that to go away before saving the map. Set the heightmap and the sea level before generating (see Known issues).
 
-| ![Image of Import Data tool menu section](cs2-osm-importer/Properties/mod_tool_menu_p1.png) | ![Image of Generate Roads tool menu section](cs2-osm-importer/Properties/mod_tool_menu_p2.png) |
-|:-------------------------------------------------------------------------------------------:|:----------------------------------------------------------------------------------------------:|
-|                                       1: Import Data                                        |                                       2: Generate Roads                                        |
+![The mod tool panel in the map editor, with the generate options open](cs2-osm-importer/Properties/04-mod-panel.jpg)
+
+### 6. Start a city
+Save the map and start a new city on it. Zoning (if ticked) is applied when the city starts.
 
 ## Known issues
+
+<details>
+<summary>Show the known issues</summary>
 
 - **Some parking lots are not connected to a street.** A small share of imported surface parking lots (under 3% in the
   test areas) are built with their pavement and stalls, but cars cannot reach them. Known causes:
@@ -152,6 +180,11 @@ Choose which loaded road types to generate, then click **Generate Roads**.
 - **Starting tiles only.** With this option Generate builds only the map's starting tiles, and across the whole map the
   highways (with their ramps) and railways that tie them to the outside connections; with **Keep arterials outside**,
   primary roads too. Other streets end at the edge of the starting tiles.
+- **Import only some areas.** The generate option `ImportOnlyAreas` does the same cut for rectangles you give, in the format
+  of `ZoneOnlyAreas` (`name:south,west,north,east;...`, degrees): streets, parks, parking lots and services outside them
+  are left out, streets end just inside the edge, and highways and railways still run across the whole map. Useful to
+  build one neighbourhood, or a city that is zoned in one part of the map without empty street grids around it. Not in the
+  panel yet; it is passed with the generate options (for example by the agent bridge).
 - **Streets that carry a tram get no painted bike lanes.** Cyclists ride in the road's own lanes there: with both on
   a street, trams could not be routed along it. (On full Seattle, trams can run both street tram lines end to end
   in both directions.)
@@ -173,6 +206,15 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   constant-level water sources at the height of the ground just outside their OSM outline. That needs the heightmap's
   lake bed to sit below that shore (it does on Green Lake). A lake whose bed is at the same height as its shore is
   skipped, with a log line. Water bodies under 1000 m2 and rivers, streams and canals are not filled.
+- **Lakes that would spill are left dry.** A water source keeps its level for as long as the city runs, so a lake whose
+  rim has a gap or a low corner (a reservoir on a hillside) would feed a stream down the hill and slowly flood the valley
+  below it over the game's first days (the Volunteer Park Reservoir raised the Lake Union valley to 46 m). Before filling,
+  Generate floods the terrain below the lake's level from inside its outline; a lake whose water gets more than 60 m past
+  its bounding box is not filled, with a log line ("would run over the shore"). Lakes are filled last, after the roads are
+  built, because the roads cut into rims and slopes (the roads around the Volunteer Park Reservoir cut its rim from 126 m
+  down to about 114 m), so the level and the check go by the finished terrain. The import itself finishes as soon as the
+  lakes are started; they keep rising for a few minutes afterwards (the panel says "Lakes filling"), and the map should
+  not be saved until that line is gone, or the sources stay at the level they had reached.
 - **Generate removes the map's own trees that stand in water.** A map keeps its trees when a heightmap is imported onto it,
   so many end up in the new lakes and sea (on the Plains map with the Seattle heightmap, 84,000 of its 190,000 trees).
   Generate deletes the map's trees inside OSM water areas (lakes, rivers, canals, reservoirs; islands kept) and on
@@ -201,14 +243,22 @@ Choose which loaded road types to generate, then click **Generate Roads**.
   3 m short of a bike path, and a few short dead-end stubs sit where an added shore connector meets a sloped bank.
   Where the lake has no water (see above), the piers stand over a dry bed.
 
+</details>
+
 ## How it works (for developers)
 
-The mod follows CS2's **ECS pattern** with a custom `OsmImportDefinition` component and two systems:
+The mod follows CS2's **ECS pattern**. Everything it builds starts as a creation definition tagged with a custom `OsmImportDefinition` component, and the game applies those the same way it applies the ones its own tools make.
 
-- **`OsmImportSystem`** (extends `GameSystemBase`) — handles the full import pipeline via a **state machine** (`WorkPhase`: `Idle` → `LoadData` → `QueueDefinitions` → `WaitForGameApply` → `DeleteRoads`). Road segment generation is **frame-budgeted** (128 segments per frame) to avoid blocking the game loop.
-- **`OsmImporterUISystem`** (extends `UISystemBase`) — bridges the in-game UI to the import system.
+The pieces, most of them registered in `Mod.cs`:
 
-The UI registers React components into the game UI and communicates with the C# backend through `ValueBinding`/`TriggerBinding` data bindings.
+- **`OsmImportSystem`** does the work. It is one big class split into partial files by feature (`.Lakes`, `.Parks`, `.Zoning`, `.Services`, `.Utilities` and so on). It runs as a state machine over many frames: load the data, queue the roads, wait for the game to apply them, then add the extras (parking lots, parks, zoning, services, power and water). Lakes are started last and keep rising after the import itself has finished.
+- **`OsmImportPanelSystem`** and **`OsmImportToolSystem`** are the editor side: the panel you see in the map editor and the tool behind it.
+- **`OsmCityStartSystem`** runs when a new city starts from a saved map. Some things do not survive the trip (buildings lose their road link, junctions lose crosswalk lanes), so it marks them for the game to rebuild.
+- **`OsmImporterUISystem`** connects the React UI in `ui/` to the C# side with `ValueBinding` and `TriggerBinding`.
+
+Reading the OSM file is `OsmParser`, split into partial files the same way (ways, parks, parking, power, services and so on).
+
+Some code is wrapped in `#if DEBUG`, so it only exists in Debug builds. Publishing builds in Release, so anything outside those blocks that calls into them will not compile there. After changing code near a `#if DEBUG`, build both configurations.
 
 ### Version bumping
 
