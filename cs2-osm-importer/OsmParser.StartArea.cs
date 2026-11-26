@@ -6,7 +6,7 @@ using Unity.Mathematics;
 namespace cs2_osm_importer
 {
     /// <summary>
-    /// "Starting tiles only": generation builds the map's starting tiles and, across the whole map, the roads that tie
+    /// "Starting tiles only" and "ImportOnlyAreas": generation builds the map's starting tiles and, across the whole map, the roads that tie
     /// them to the map edge (highways with their ramps and railways, optionally primary arterials). Every other way is
     /// cut where it leaves the starting area, a dead end just inside it, and parks, parking lots and bridge trenches
     /// outside it are left out. The loaded document is not changed: generation works on a copy.
@@ -30,7 +30,7 @@ namespace cs2_osm_importer
         /// A copy of <paramref name="source"/> for generating only inside <paramref name="inside"/> (plus the connection
         /// roads). Ways that stay whole are shared with the source; cut ways are new objects.
         /// </summary>
-        internal static OsmDocument CutToStartArea(OsmDocument source, Func<float2, bool> inside, bool keepArterials, out string summary)
+        internal static OsmDocument CutToStartArea(OsmDocument source, Func<float2, bool> inside, bool keepArterials, out string summary, string label = "starting tiles only")
         {
             var doc = new OsmDocument
             {
@@ -85,7 +85,7 @@ namespace cs2_osm_importer
             doc.ZoneAreas.AddRange(source.ZoneAreas);
             doc.ServiceAreas.AddRange(source.ServiceAreas.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));
 
-            summary = $"starting tiles only: {whole} ways inside kept, {cut} cut at the starting area's edge, {dropped} outside left out, " +
+            summary = $"{label}: {whole} ways inside kept, {cut} cut at the area's edge, {dropped} outside left out, " +
                       $"{connections} highway and railway ways{(keepArterials ? " and arterials" : string.Empty)} kept across the map; " +
                       $"{doc.Parks.Count} of {source.Parks.Count} parks, {doc.ParkingAreas.Count} of {source.ParkingAreas.Count} parking lots and {doc.ServiceAreas.Count} of {source.ServiceAreas.Count} public services inside";
             return doc;

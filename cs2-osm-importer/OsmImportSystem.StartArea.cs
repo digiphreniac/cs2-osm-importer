@@ -43,6 +43,25 @@ namespace cs2_osm_importer
             Mod.log.Info($"Generation on {polygons.Count} starting tiles ({lo.x:F0},{lo.y:F0} to {hi.x:F0},{hi.y:F0}), {summary}.");
         }
 
+        /// <summary>
+        /// "ImportOnlyAreas": the same cut as the starting tiles, to the rectangles the options give (ZoneOnlyAreas' format).
+        /// Roads outside them are not built (and end just inside their edge), so a city imported for one part of the map
+        /// has no empty street grids around it; highways and railways still run across the whole map.
+        /// </summary>
+        private void ApplyImportAreas()
+        {
+            var areas = ParseZoneAreas(_activeGenerateOptions.ImportOnlyAreas, _document);
+            if (areas == null)
+            {
+                Mod.log.Warn($"Import only areas: '{_activeGenerateOptions.ImportOnlyAreas}' has no usable area; generating the whole map.");
+                return;
+            }
+            bool Inside(float2 p) => areas.Any(a => p.x >= a.Min.x && p.y >= a.Min.y && p.x <= a.Max.x && p.y <= a.Max.y);
+            _loadedDocument = _document;
+            _document = OsmParser.CutToStartArea(_loadedDocument, Inside, _activeGenerateOptions.KeepArterials, out var summary, "import only areas");
+            Mod.log.Info($"Generation on {areas.Count} area(s) ({string.Join("; ", areas.Select(a => $"{a.Name} {a.Min.x:F0},{a.Min.y:F0} to {a.Max.x:F0},{a.Max.y:F0}"))}), {summary}.");
+        }
+
         private void RestoreLoadedDocument()
         {
             if (_loadedDocument == null)

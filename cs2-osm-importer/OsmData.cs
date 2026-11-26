@@ -151,6 +151,11 @@ namespace cs2_osm_importer
         public bool StartingTilesOnly { get; set; }
         public bool KeepArterials { get; set; }
 
+        // Build only inside these areas (same "name:south,west,north,east;..." format as ZoneOnlyAreas), cut like the
+        // starting tiles: roads end just inside the edge, and highways and railways still run across the whole map.
+        // Empty = the whole map. Ignored with StartingTilesOnly.
+        public string ImportOnlyAreas { get; set; } = string.Empty;
+
         // A city started on the map unlocks every map tile (kept in the map's zoning file, see ZoneCells).
         public bool UnlockAllTiles { get; set; } = true;
 

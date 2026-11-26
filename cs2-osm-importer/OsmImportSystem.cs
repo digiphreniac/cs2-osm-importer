@@ -580,6 +580,8 @@ namespace cs2_osm_importer
                 _pendingGenerateOptions = null;
                 if (_activeGenerateOptions != null && _activeGenerateOptions.StartingTilesOnly)
                     ApplyStartArea();
+                else if (_activeGenerateOptions != null && !string.IsNullOrWhiteSpace(_activeGenerateOptions.ImportOnlyAreas))
+                    ApplyImportAreas();
 
                 if (!TryGetRoadPrefab(_activeOptions?.RoadPrefabName ?? string.Empty, out var prefab, out _prefabEntity))
                 {
