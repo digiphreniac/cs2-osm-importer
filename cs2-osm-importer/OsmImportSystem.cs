@@ -653,6 +653,7 @@ namespace cs2_osm_importer
                 ResetParkState();
                 ResetZoneState();
                 ResetServiceState();
+                ResetTransitState();
                 ResetEssentialState();
                 ResetMapTreeState();
                 ResetUtilityState();
@@ -1021,6 +1022,13 @@ namespace cs2_osm_importer
 
                     // Power lines, transformer stations and water pipes, after the services (transformers keep off them).
                     if (ProcessUtilityStep())
+                    {
+                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
+                    // Public transport after the services and utilities: stops and stations keep off their buildings.
+                    if (ProcessTransitStep())
                     {
                         _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
                         return;

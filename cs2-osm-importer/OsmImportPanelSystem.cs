@@ -130,6 +130,9 @@ namespace cs2_osm_importer
             ("servicesHealth", "OsmImporter.Label.ServicesHealth", "Hospitals, clinics and cemeteries"),
             ("servicesFirePolice", "OsmImporter.Label.ServicesFirePolice", "Fire, police and prisons"),
             ("servicesAdminPost", "OsmImporter.Label.ServicesAdminPost", "Town halls and post offices"),
+            ("transit", "OsmImporter.Label.GenerateTransit", "Public transport (advanced)"),
+            ("transitStops", "OsmImporter.Label.TransitStops", "Stops and stations"),
+            ("transitLines", "OsmImporter.Label.TransitLines", "Transit lines"),
             ("startingTilesOnly", "OsmImporter.Label.StartingTilesOnly", "Starting tiles only"),
             ("keepArterials", "OsmImporter.Label.KeepArterials", "Keep arterials outside"),
             ("unlockAllTiles", "OsmImporter.Label.UnlockAllTiles", "Unlock all tiles"),
@@ -138,7 +141,7 @@ namespace cs2_osm_importer
         // Generate options that start off: they change what a map is, so the player opts in.
         private static readonly HashSet<string> DefaultOffUpgrades = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "zoning", "services", "startingTilesOnly", "keepArterials",
+            "zoning", "services", "transit", "startingTilesOnly", "keepArterials",
         };
 
         private string _lastRoadTypeCountsJson = string.Empty;
@@ -666,6 +669,9 @@ namespace cs2_osm_importer
                 ServicesHealth = IsRoadUpgradeSelected("servicesHealth"),
                 ServicesFirePolice = IsRoadUpgradeSelected("servicesFirePolice"),
                 ServicesAdminPost = IsRoadUpgradeSelected("servicesAdminPost"),
+                GenerateTransit = IsRoadUpgradeSelected("transit"),
+                TransitStops = IsRoadUpgradeSelected("transitStops"),
+                TransitLines = IsRoadUpgradeSelected("transitLines"),
                 StartingTilesOnly = IsRoadUpgradeSelected("startingTilesOnly"),
                 KeepArterials = IsRoadUpgradeSelected("keepArterials"),
                 UnlockAllTiles = IsRoadUpgradeSelected("unlockAllTiles"),
@@ -823,6 +829,9 @@ namespace cs2_osm_importer
                 h = h * 31 + (s.DefaultServicesHealth ? 1 : 0);
                 h = h * 31 + (s.DefaultServicesFirePolice ? 1 : 0);
                 h = h * 31 + (s.DefaultServicesAdminPost ? 1 : 0);
+                h = h * 31 + (s.DefaultGenerateTransit ? 1 : 0);
+                h = h * 31 + (s.DefaultTransitStops ? 1 : 0);
+                h = h * 31 + (s.DefaultTransitLines ? 1 : 0);
                 h = h * 31 + (s.DefaultStartingTilesOnly ? 1 : 0);
                 h = h * 31 + (s.DefaultKeepArterials ? 1 : 0);
                 h = h * 31 + (s.DefaultUnlockAllTiles ? 1 : 0);
@@ -929,6 +938,9 @@ namespace cs2_osm_importer
                 _roadUpgradeSelections["servicesHealth"] = settings.DefaultServicesHealth;
                 _roadUpgradeSelections["servicesFirePolice"] = settings.DefaultServicesFirePolice;
                 _roadUpgradeSelections["servicesAdminPost"] = settings.DefaultServicesAdminPost;
+                _roadUpgradeSelections["transit"] = settings.DefaultGenerateTransit;
+                _roadUpgradeSelections["transitStops"] = settings.DefaultTransitStops;
+                _roadUpgradeSelections["transitLines"] = settings.DefaultTransitLines;
                 _roadUpgradeSelections["startingTilesOnly"] = settings.DefaultStartingTilesOnly;
                 _roadUpgradeSelections["keepArterials"] = settings.DefaultKeepArterials;
                 _roadUpgradeSelections["unlockAllTiles"] = settings.DefaultUnlockAllTiles;

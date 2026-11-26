@@ -296,6 +296,15 @@ namespace cs2_osm_importer
         public bool DefaultServicesAdminPost { get; set; } = true;
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultGenerateTransit { get; set; }
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultTransitStops { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
+        public bool DefaultTransitLines { get; set; } = true;
+
+        [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
         public bool DefaultStartingTilesOnly { get; set; }
 
         [SettingsUISection(DEFAULTS, DEFAULTS_GENERATE)]
@@ -408,6 +417,9 @@ namespace cs2_osm_importer
             DefaultServicesHealth = true;
             DefaultServicesFirePolice = true;
             DefaultServicesAdminPost = true;
+            DefaultGenerateTransit = false;
+            DefaultTransitStops = true;
+            DefaultTransitLines = true;
             DefaultStartingTilesOnly = false;
             DefaultKeepArterials = false;
             DefaultUnlockAllTiles = true;

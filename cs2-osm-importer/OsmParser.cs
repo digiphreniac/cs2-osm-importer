@@ -321,6 +321,9 @@ namespace cs2_osm_importer
             timer.Mark("zoning");
             ReadPower(xml, wayElements, nodes, roadNodeIds, document, options);
             timer.Mark("power");
+            ReadTransit(xml, wayElements, nodes, roadNodeIds, document, options);
+            Mod.log.Info(TransitSummary(document));
+            timer.Mark("transit");
             finalWays = ClipToPlayableArea(finalWays, document);
             timer.Mark("playableArea");
             MarkAislesInsideParkingLots(finalWays, document.ParkingAreas);
