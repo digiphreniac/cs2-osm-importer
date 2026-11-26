@@ -145,7 +145,9 @@ namespace cs2_osm_importer
 
         private void TryValidateRoadNames(string payload)
         {
+#if DEBUG
             _status.Update(_importSystem.TryValidateNames());
+#endif
         }
 
         private static OsmImportOptions ParseImportOptions(string payload)
