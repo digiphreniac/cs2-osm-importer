@@ -48,6 +48,10 @@ namespace cs2_osm_importer
                 case OsmServiceKind.PowerPlantSolar:
                 case OsmServiceKind.WindTurbine:
                     return OsmServiceGroup.Utilities;
+                case OsmServiceKind.BusDepot:
+                case OsmServiceKind.TramDepot:
+                case OsmServiceKind.SubwayYard:
+                    return OsmServiceGroup.Transit;
                 default:
                     return OsmServiceGroup.AdminPost;
             }

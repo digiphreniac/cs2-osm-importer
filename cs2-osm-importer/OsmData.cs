@@ -262,6 +262,7 @@ namespace cs2_osm_importer
         public string Name { get; set; } = string.Empty;
         // OSM colour tag as written (#RRGGBB or a CSS name); empty when not mapped.
         public string Colour { get; set; } = string.Empty;
+        public string Operator { get; set; } = string.Empty;
         public List<float2> Stops { get; } = new List<float2>();
         // The ways the line runs along, in relation order (for following the mapped path between stops).
         public List<long> WayIds { get; } = new List<long>();
@@ -321,6 +322,11 @@ namespace cs2_osm_importer
         WindTurbine,
         // A mapped university or college building: placed as a vanilla office on the campus (OsmImportSystem.Campus).
         CampusOffice,
+        // Transit depots OSM maps (OsmParser.Transit; the "Transit lines" option): lines get their vehicles from them.
+        BusDepot,
+        TramDepot,
+        // Light rail runs on subway track in game, so its maintenance facility is a subway yard.
+        SubwayYard,
     }
 
     internal enum OsmServiceGroup
@@ -330,6 +336,7 @@ namespace cs2_osm_importer
         FirePolice,
         AdminPost,
         Utilities,
+        Transit,
     }
 
     internal sealed class OsmServiceArea

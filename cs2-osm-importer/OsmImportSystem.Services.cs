@@ -74,6 +74,10 @@ namespace cs2_osm_importer
             [OsmServiceKind.PowerPlantNuclear] = new[] { "NuclearPowerPlant01" },
             [OsmServiceKind.PowerPlantSolar] = new[] { "SolarPowerStation01" },
             [OsmServiceKind.WindTurbine] = new[] { "WindTurbine01", "WindTurbine02", "WindTurbine03" },
+            // Transit depots (the "Transit lines" option): the lines' vehicles come from them.
+            [OsmServiceKind.BusDepot] = new[] { "BusDepot01" },
+            [OsmServiceKind.TramDepot] = new[] { "TramDepot01" },
+            [OsmServiceKind.SubwayYard] = new[] { "SubwayYard02", "SubwayYard01" },
         };
 
         // The front edge may stand this far outside a site's outline (the sidewalk between the grounds and the street).
@@ -127,6 +131,9 @@ namespace cs2_osm_importer
             // Water, sewage and power facilities come with "Power and water"; the rest with "Service buildings".
             if (group == OsmServiceGroup.Utilities)
                 return o.GenerateUtilities;
+            // Depots come with the lines that need them.
+            if (group == OsmServiceGroup.Transit)
+                return o.GenerateTransit && o.TransitLines;
             if (!o.GenerateServices)
                 return false;
             switch (group)
@@ -149,7 +156,8 @@ namespace cs2_osm_importer
                         _serviceStep = ServiceStep.Done;
                         // The first pass places the service buildings; a second pass, armed after zoning, places the campus
                         // office buildings on the zoned land (OsmImportSystem.Campus).
-                        var wantServices = !_campusPass && ((_activeGenerateOptions?.GenerateServices ?? false) || (_activeGenerateOptions?.GenerateUtilities ?? false)) &&
+                        var wantServices = !_campusPass && ((_activeGenerateOptions?.GenerateServices ?? false) || (_activeGenerateOptions?.GenerateUtilities ?? false) ||
+                                                              ((_activeGenerateOptions?.GenerateTransit ?? false) && _activeGenerateOptions.TransitLines)) &&
                                            _document != null && _document.ServiceAreas.Count > 0;
                         var wantCampus = _campusPass && CampusBuildingsWanted;
                         if (!wantServices && !wantCampus)
@@ -552,6 +560,11 @@ namespace cs2_osm_importer
                 }
                 return false;
             }
+            // A subway yard's site: the yard tracks OSM maps there give way to the vanilla yard's own (its track ends are then
+            // joined to the imported network, OsmImportSystem.Transit.QueueYardConnections). Left in place, they cross the
+            // yard's exits and the joins come out too sharp for track lanes: the Link yard in Seattle had "No Train Access".
+            bool YardTrack(ServiceNetIndex.Hit h) =>
+                service.Kind == OsmServiceKind.SubwayYard && h.SubwayTrack && (OnSite(h.EdgeA) || OnSite(h.EdgeB));
             var rect = ParkingGeometry.MinAreaRectangle(service.Ring);
             var frontages = streets.FindFrontages(rect);
             // A big campus (a university or college with its own streets) has no street along its outline that a building could
@@ -666,7 +679,7 @@ namespace cs2_osm_importer
                         under.AddRange(linkRivals.Where(h => !under.Contains(h)));
                         // A driveway, alley or footpath gives way when it reaches into the grounds (one end on the site: a path from the
                         // campus out to the street is the campus's own); a campus road only when it lies wholly inside.
-                        var blocking = under.Where(h => !((h.Minor && (takeOver || OnSite(h.EdgeA) || OnSite(h.EdgeB))) || CampusRoad(h))).ToList();
+                        var blocking = under.Where(h => !((h.Minor && (takeOver || OnSite(h.EdgeA) || OnSite(h.EdgeB))) || CampusRoad(h) || YardTrack(h))).ToList();
                         if (blocking.Count > 0)
                         {
                             foreach (var n in blocking.Select(h => h.Name).Distinct())
@@ -807,6 +820,9 @@ namespace cs2_osm_importer
                 public bool Street;
                 // A road with car lanes (not a track, highway, cycleway or footpath): a campus road may give way inside a site.
                 public bool Road;
+                // Imported (not a building's own) subway track: the yard tracks OSM maps inside a subway yard's site give way
+                // to the vanilla yard, which brings its own track fan.
+                public bool SubwayTrack;
                 public float2 EdgeA, EdgeB;
                 public float2 A, B;
                 public float Half;
@@ -831,6 +847,7 @@ namespace cs2_osm_importer
                                    !lower.Contains("pedestrian") && !lower.Contains("highway") && !lower.Contains("bike") && !lower.Contains("cycle");
                     var isRoad = em.HasComponent<RoadData>(prefab) && !em.HasComponent<TrackData>(prefab) && !lower.Contains("highway") &&
                                  !lower.Contains("bike") && !lower.Contains("cycle");
+                    var isSubwayTrack = em.HasComponent<Game.Net.SubwayTrack>(e) && !em.HasComponent<Owner>(e);
                     var prev = curve.a.xz;
                     var pieces = ParkingStreetIndex.CurvePieces(curve, 4);
                     for (var i = 1; i <= pieces; i++)
@@ -843,7 +860,7 @@ namespace cs2_osm_importer
                         {
                             if (!_cells.TryGetValue((x, z), out var list))
                                 _cells[(x, z)] = list = new List<Hit>();
-                            var hit = new Hit { Edge = e, Name = name, Minor = minor, Street = isStreet, Road = isRoad, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
+                            var hit = new Hit { Edge = e, Name = name, Minor = minor, Street = isStreet, Road = isRoad, SubwayTrack = isSubwayTrack, EdgeA = curve.a.xz, EdgeB = curve.d.xz, A = prev, B = next, Half = half };
                             list.Add(hit);
                             ByEdge[e] = hit;
                         }

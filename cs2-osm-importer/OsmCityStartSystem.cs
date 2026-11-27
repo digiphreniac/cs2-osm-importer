@@ -116,6 +116,11 @@ namespace cs2_osm_importer
                 _framesUntilParkCleanup = -1;
                 RemoveUnreachableParkBuildings();
             }
+            if (_framesUntilTransitLines >= 0 && --_framesUntilTransitLines <= 0)
+            {
+                _framesUntilTransitLines = -1;
+                CreateSavedTransitLines();
+            }
             if (_framesUntilRefresh < 0 || --_framesUntilRefresh > 0)
                 return;
             _framesUntilRefresh = -1;
@@ -144,6 +149,7 @@ namespace cs2_osm_importer
             StartTramLaneRebuild();
             _framesUntilZoning = ZoningDelayFrames;
             _framesUntilAccessRecheck = AccessRecheckDelayFrames;
+            _framesUntilTransitLines = TransitLinesDelayFrames;
         }
 
         // The junction refresh above rebuilds lanes while the game's connection check (ConnectionWarningSystem) looks at

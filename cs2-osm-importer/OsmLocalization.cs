@@ -149,7 +149,7 @@ namespace cs2_osm_importer
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultTransitStops]", "Default: stops and stations" },
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultTransitStops]", "Default state for the stops and stations toggle under public transport." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultTransitLines]", "Default: transit lines" },
-            { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultTransitLines]", "Default state for the transit lines toggle under public transport: the OSM lines are created when a city is started on the map." },
+            { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultTransitLines]", "Default state for the transit lines toggle under public transport: the OSM bus and tram lines that have at least two placed stops are created when a city is started on the map. They get vehicles once the city has a bus or tram depot." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultGenerateUtilities]", "Default: power and water" },
             { $"Options.OPTION_DESCRIPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultGenerateUtilities]", "Default state for the power and water toggle: OSM transmission lines and substations become high-voltage lines and transformer stations, and water pipes run from the streets to the map edge, so the city imports electricity and water and exports sewage." },
             { $"Options.OPTION[{Mod.Id}.{Mod.Id}.Mod.OsmImporterSettings.DefaultStartingTilesOnly]", "Default: starting tiles only" },

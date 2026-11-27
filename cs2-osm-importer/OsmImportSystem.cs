@@ -1029,13 +1029,6 @@ namespace cs2_osm_importer
                         return;
                     }
 
-                    // Public transport after the services and utilities: stops and stations keep off their buildings.
-                    if (ProcessTransitStep())
-                    {
-                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
-                        return;
-                    }
-
                     // The map's own trees left standing in the new lakes and sea.
                     if (ProcessMapTreeStep())
                     {
@@ -1064,6 +1057,16 @@ namespace cs2_osm_importer
                         return;
                     }
 
+                    // Public transport last of the building steps: a stop takes its lanes from the street edge it is
+                    // attached to, and the buildings placed before (campus offices, essentials) connect to streets by
+                    // splitting their edges. Placed earlier, stops on a split edge lost their street (full Seattle: a
+                    // wastewater plant's connection left a stop detached, and 18 lines could not path through it).
+                    if (ProcessTransitStep())
+                    {
+                        _applyWaitFrames = TakePostStepSettle() ? 0 : ApplySettleFrames;
+                        return;
+                    }
+
                     if (!_generationReadyLogged && _lakeSettleFrames < LakeTerrainSettleFrames)
                     {
                         _lakeSettleFrames++;
@@ -1076,6 +1079,7 @@ namespace cs2_osm_importer
                         // Lakes last: their level and the check that they hold their water go by the finished terrain
                         // (the roads cut into rims and slopes), and they keep rising after the import is complete.
                         ProcessLakeStep();
+                        LogDetachedTransitStops();
                         // Road and roundabout definitions the game applied but left in place (see CountUnprocessedDefinitions).
                         var cleared = DestroyProcessedDefinitions(SessionDefinitions());
                         RefreshGeneratedEdges();

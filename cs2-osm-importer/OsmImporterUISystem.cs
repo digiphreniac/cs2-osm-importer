@@ -218,6 +218,9 @@ namespace cs2_osm_importer
             {
                 _importSystem.ApplyPendingNames();
             }
+
+            if (OsmCityStartSystem.PendingLineNames.Count > 0)
+                OsmCityStartSystem.ApplyPendingLineNames(EntityManager, World.GetOrCreateSystemManaged<Game.UI.NameSystem>());
         }
 
         private void UpdateImportBindings(bool force)

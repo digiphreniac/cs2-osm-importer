@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Xml;
 using Unity.Mathematics;
 
@@ -38,12 +39,13 @@ namespace cs2_osm_importer
                 case "trolleybus":
                     return OsmTransitMode.Bus;
                 case "tram":
-                case "light_rail":
                     return OsmTransitMode.Tram;
-                case "train":
-                    return OsmTransitMode.Train;
+                // Light rail is imported as subway track (prefab-mappings.json), so it runs as a subway line.
+                case "light_rail":
                 case "subway":
                     return OsmTransitMode.Subway;
+                case "train":
+                    return OsmTransitMode.Train;
                 default:
                     return null;
             }
@@ -66,7 +68,9 @@ namespace cs2_osm_importer
                 return null;
             if (TagIs(tags, "bus", "yes") || TagIs(tags, "trolleybus", "yes"))
                 return OsmTransitMode.Bus;
-            if (TagIs(tags, "tram", "yes") || TagIs(tags, "light_rail", "yes"))
+            if (TagIs(tags, "light_rail", "yes") || TagIs(tags, "subway", "yes"))
+                return OsmTransitMode.Subway;
+            if (TagIs(tags, "tram", "yes"))
                 return OsmTransitMode.Tram;
             return null;
         }
@@ -82,9 +86,11 @@ namespace cs2_osm_importer
             if (TagIs(tags, "amenity", "bus_station") || TagIs(tags, "amenity", "ferry_terminal") ||
                 (TagIs(tags, "bus", "yes") && !tags.ContainsKey("railway")))
                 return null;
-            if (TagIs(tags, "station", "subway") || TagIs(tags, "subway", "yes"))
+            // Light rail runs on subway track in game (see TransitModeOfRoute).
+            if (TagIs(tags, "station", "subway") || TagIs(tags, "subway", "yes") ||
+                TagIs(tags, "station", "light_rail") || TagIs(tags, "light_rail", "yes"))
                 return OsmTransitMode.Subway;
-            if (TagIs(tags, "station", "light_rail") || TagIs(tags, "light_rail", "yes") || TagIs(tags, "tram", "yes"))
+            if (TagIs(tags, "tram", "yes") || TagIs(tags, "station", "tram"))
                 return OsmTransitMode.Tram;
             return OsmTransitMode.Train;
         }
@@ -220,6 +226,7 @@ namespace cs2_osm_importer
                     Ref = tags.TryGetValue("ref", out var r) ? r : string.Empty,
                     Name = NameOf(tags),
                     Colour = tags.TryGetValue("colour", out var c) ? c : string.Empty,
+                    Operator = tags.TryGetValue("operator", out var op) ? op : string.Empty,
                 };
 
                 var stopPoints = new List<float2>();
@@ -258,6 +265,124 @@ namespace cs2_osm_importer
                 if (line.Stops.Count >= 2)
                     document.TransitRoutes.Add(line);
             }
+
+            ReadTransitDepots(xml, waysById, Position, document);
+        }
+
+        // Words in a depot's name that say it keeps buses or trams (not school buses, trucks or a phone company's vans).
+        private static readonly string[] TransitDepotNameWords =
+        {
+            "transit base", "bus base", "metro base", "bus depot", "bus garage", "tram depot", "streetcar", "carbarn",
+            "car barn", "operations and maintenance facility", "busdepot", "stelplaats", "betriebshof", "remise",
+        };
+        private static readonly string[] TramDepotNameWords = { "streetcar", "tram", "carbarn", "car barn", "remise" };
+        private static readonly string[] LightRailDepotNameWords = { "light rail", "link", "subway", "metro rail", "u-bahn" };
+        private static readonly string[] SchoolWords = { "school", "student", "pupil" };
+
+        private static bool HasAny(string text, string[] words) => words.Any(w => text.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0);
+
+        /// <summary>
+        /// The kind of transit depot a mapped area is, or null. OSM has no reliable depot tag (amenity=bus_depot and
+        /// landuse=depot are almost unused; industrial=depot is mostly school-bus, truck and utility yards), so an area
+        /// counts only with evidence it keeps public transport vehicles: a transit depot name ("Metro Ryerson Base",
+        /// "Sound Transit Link Operations and Maintenance Facility Central"), or a depot tag together with bus/tram=yes or
+        /// the operator of an OSM line. School transport is never a transit depot.
+        /// </summary>
+        private static OsmServiceKind? TransitDepotKind(Dictionary<string, string> tags, HashSet<string> lineOperators)
+        {
+            if (tags.ContainsKey("building") || tags.ContainsKey("highway") || (tags.ContainsKey("railway") && !TagIs(tags, "railway", "depot")))
+                return null;
+            var name = tags.TryGetValue("name", out var n) ? n : string.Empty;
+            var op = tags.TryGetValue("operator", out var o) ? o : string.Empty;
+            if (HasAny(name, SchoolWords) || HasAny(op, SchoolWords) || TagIs(tags, "amenity", "school"))
+                return null;
+            var depotTag = TagIs(tags, "industrial", "depot") || TagIs(tags, "amenity", "bus_depot") || TagIs(tags, "landuse", "depot") ||
+                           TagIs(tags, "railway", "depot");
+            var landTag = depotTag || TagIs(tags, "landuse", "industrial") || TagIs(tags, "landuse", "railway");
+            if (!landTag)
+                return null;
+            var metroBase = Regex.IsMatch(name, @"\b(metro|transit|bus)\b.*\bbase\b", RegexOptions.IgnoreCase);
+            var namedDepot = metroBase || HasAny(name, TransitDepotNameWords);
+            var vehicleTag = TagIs(tags, "bus", "yes") || TagIs(tags, "tram", "yes") || TagIs(tags, "light_rail", "yes");
+            var lineOperator = op.Length > 0 && lineOperators.Contains(op);
+            if (!(namedDepot || (depotTag && (vehicleTag || lineOperator))))
+                return null;
+            if (TagIs(tags, "tram", "yes") || HasAny(name, TramDepotNameWords))
+                return OsmServiceKind.TramDepot;
+            // Light rail and subway facilities (light rail is imported as subway track).
+            if (TagIs(tags, "light_rail", "yes") || TagIs(tags, "subway", "yes") || TagIs(tags, "landuse", "railway") ||
+                TagIs(tags, "railway", "depot") || HasAny(name, LightRailDepotNameWords))
+                return OsmServiceKind.SubwayYard;
+            return OsmServiceKind.BusDepot;
+        }
+
+        /// <summary>Transit depots (TransitDepotKind) as service sites, for OsmImportSystem.Services to place the vanilla depot in.</summary>
+        private static void ReadTransitDepots(XmlDocument xml, Dictionary<long, XmlElement> waysById, Func<long, float2?> position, OsmDocument document)
+        {
+            var operators = new HashSet<string>(document.TransitRoutes.Select(r => r.Operator).Where(x => x.Length > 0), StringComparer.OrdinalIgnoreCase);
+
+            List<float2> Ring(List<long> ids)
+            {
+                var points = new List<float2>(ids.Count);
+                foreach (var id in ids)
+                    if (position(id) is float2 p && (points.Count == 0 || math.distancesq(points[points.Count - 1], p) > 0.01f))
+                        points.Add(p);
+                while (points.Count > 1 && math.distancesq(points[0], points[points.Count - 1]) <= 0.01f)
+                    points.RemoveAt(points.Count - 1);
+                if (points.Count < 3)
+                    return null;
+                if (ParkingGeometry.SignedArea(points) < 0f)
+                    points.Reverse();
+                return points;
+            }
+
+            var found = new List<string>();
+            void Add(long id, OsmServiceKind kind, Dictionary<string, string> tags, List<float2> ring)
+            {
+                if (ring == null)
+                    return;
+                var area = new OsmServiceArea { Id = id, Kind = kind, Name = tags.TryGetValue("name", out var nm) ? nm : string.Empty, IsSite = true };
+                area.Ring.AddRange(ring);
+                document.ServiceAreas.Add(area);
+                found.Add($"{kind} '{area.Name}'");
+            }
+
+            foreach (var pair in waysById)
+            {
+                var ids = ReadNodeRefs(pair.Value);
+                if (ids.Count < 4 || ids[0] != ids[ids.Count - 1])
+                    continue;
+                var tags = ReadTags(pair.Value);
+                if (TransitDepotKind(tags, operators) is OsmServiceKind kind)
+                    Add(pair.Key, kind, tags, Ring(ids));
+            }
+
+            var relations = xml.SelectNodes("/osm/relation");
+            if (relations != null)
+            {
+                foreach (XmlElement relation in relations)
+                {
+                    var tags = ReadTags(relation);
+                    if (!TagIs(tags, "type", "multipolygon") || !(TransitDepotKind(tags, operators) is OsmServiceKind kind))
+                        continue;
+                    var outerParts = new List<List<long>>();
+                    foreach (XmlElement member in relation.SelectNodes("member"))
+                    {
+                        if (member.GetAttribute("type") != "way" || member.GetAttribute("role") != "outer" ||
+                            !long.TryParse(member.GetAttribute("ref"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var wayId) ||
+                            !waysById.TryGetValue(wayId, out var way))
+                            continue;
+                        outerParts.Add(ReadNodeRefs(way));
+                    }
+                    // The largest outer ring: one depot per mapped depot.
+                    var ring = AssembleRings(outerParts).Select(Ring).Where(r => r != null).OrderByDescending(r => ParkingGeometry.SignedArea(r)).FirstOrDefault();
+                    Add(ReadLong(relation, "id"), kind, tags, ring);
+                }
+            }
+
+            Mod.log.Info(found.Count > 0
+                ? $"OSM transit depots: {found.Count} ({string.Join(", ", found)})."
+                : "OSM transit depots: none mapped clearly enough; place depots by hand for the lines to get vehicles.");
         }
 
         internal static string TransitSummary(OsmDocument document)
@@ -266,8 +391,8 @@ namespace cs2_osm_importer
             int Lines(OsmTransitMode mode) =>
                 document.TransitRoutes.Where(r => r.Mode == mode).Select(r => r.MasterId != 0 ? r.MasterId : r.Id).Distinct().Count();
             return $"OSM public transport: {Count(OsmTransitMode.Bus, false)} bus stops, {Count(OsmTransitMode.Tram, false)} tram stops, " +
-                   $"{Count(OsmTransitMode.Train, true)} train, {Count(OsmTransitMode.Tram, true)} light rail and {Count(OsmTransitMode.Subway, true)} subway stations; " +
-                   $"lines: {Lines(OsmTransitMode.Bus)} bus, {Lines(OsmTransitMode.Tram)} tram, {Lines(OsmTransitMode.Train)} train, {Lines(OsmTransitMode.Subway)} subway " +
+                   $"{Count(OsmTransitMode.Train, true)} train, {Count(OsmTransitMode.Tram, true)} tram and {Count(OsmTransitMode.Subway, true)} subway or light rail stations; " +
+                   $"lines: {Lines(OsmTransitMode.Bus)} bus, {Lines(OsmTransitMode.Tram)} tram, {Lines(OsmTransitMode.Train)} train, {Lines(OsmTransitMode.Subway)} subway or light rail " +
                    $"({document.TransitRoutes.Count} directions)";
         }
     }
