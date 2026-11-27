@@ -40,6 +40,8 @@ namespace cs2_osm_importer
         private const float TramMinTurnRunMeters = 8f;
         // ... and at least this short of the street's next junction, so no sliver of road is left between them.
         private const float TramTurnJunctionClearMeters = 6f;
+        // A tram piece's joint this close to a street's junction is in the junction (Joint in MergeStreetTrams).
+        private const float TramJointInJunctionMeters = 2f;
 
         /// <summary>The direction of the way's segment nearest to 'at'.</summary>
         private static float2 RoadDirection(OsmWay road, float3 at)
@@ -482,6 +484,53 @@ namespace cs2_osm_importer
                     heights.Clear();
                 }
                 var hasHeights = tram.TerrainHeights.Count == n;
+                // Where the tram's last street point (next to a piece) lies in a junction, the joint is moved back along the
+                // street the tram ran on, to TramMinTurnMeters from the junction, and the street's track stops there. Left in
+                // the junction, the piece ran along the cross street's first metres and the game made a right-angle corner
+                // there that northbound trams could not take (South Lake Union line, Terry Avenue N at Valley St: the tram's
+                // last point matched the stub of Terry beyond the junction, its end). A joint clear of the junction is kept
+                // as mapped: moving those too pulled the terminus spur at Westlake and Olive across the street beside it.
+                // k: the on-road point next to the piece; step: the way away from it (-1 for a piece starting after k, +1 for one ending before k).
+                float3 Joint(int k, int step)
+                {
+                    bool NearJunction(OsmWay road, float2 at, out float2 junction)
+                    {
+                        junction = float2.zero;
+                        var best = TramJointInJunctionMeters;
+                        foreach (var q in road.Points)
+                        {
+                            var d = math.distance(q.xz, at);
+                            if (d < best && use.TryGetValue(PointKey(q.xz), out var c) && c > 1)
+                            {
+                                best = d;
+                                junction = q.xz;
+                            }
+                        }
+                        return best < TramJointInJunctionMeters;
+                    }
+                    if (!NearJunction(roadAt[k], proj[k].xz, out var j))
+                        return InsertPointOnWay(roadAt[k], proj[k], 2f);
+                    // Back along the street run, away from the piece, to the first point clear of the junction.
+                    var m = k;
+                    while (math.distance(proj[m].xz, j) < TramMinTurnMeters && m + step >= 0 && m + step < n && on[m + step] && !turn[m + step])
+                        m += step;
+                    var road = roadAt[m];
+                    var at = proj[m];
+                    if (math.distance(at.xz, j) < TramMinTurnMeters)
+                    {
+                        // The run is shorter: the point TramMinTurnMeters from the junction along its street, if it has one.
+                        var away = math.normalizesafe(at.xz - j);
+                        if (math.lengthsq(away) < 1e-6f)
+                            return InsertPointOnWay(road, at, 2f);
+                        var moved = ProjectOnWay(road, new float3(j.x + away.x * TramMinTurnMeters, at.y, j.y + away.y * TramMinTurnMeters));
+                        if (math.distance(moved.xz, j) < TramMinTurnMeters - 1f)
+                            return InsertPointOnWay(roadAt[k], proj[k], 2f);
+                        at = moved;
+                    }
+                    var joint = InsertPointOnWay(road, at, 2f);
+                    curveEnds.Add((road, joint.xz, math.normalizesafe(joint.xz - j), math.distance(joint.xz, j)));
+                    return joint;
+                }
                 for (var i = 0; i < n; i++)
                 {
                     if (turn[i])
@@ -494,7 +543,7 @@ namespace cs2_osm_importer
                         // An off-road piece ending here joins the road at this point.
                         if (piece.Count > 0)
                         {
-                            var joint = InsertPointOnWay(roadAt[i], proj[i], 2f);
+                            var joint = Joint(i, 1);
                             piece.Add(joint);
                             heights.Add(joint.y);
                             Flush();
@@ -503,7 +552,7 @@ namespace cs2_osm_importer
                     }
                     if (piece.Count == 0 && i > 0 && on[i - 1])
                     {
-                        var joint = InsertPointOnWay(roadAt[i - 1], proj[i - 1], 2f);
+                        var joint = Joint(i - 1, -1);
                         piece.Add(joint);
                         heights.Add(joint.y);
                     }

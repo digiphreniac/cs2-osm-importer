@@ -2302,6 +2302,8 @@ namespace cs2_osm_importer
 
             var segmentArrays = new SegmentArrays(_queuedSegmentInfos);
             var segmentGrid = new QueuedSegmentGrid(_queuedSegmentInfos);
+            var pieceGrid = new SplitPieceGrid(segmentArrays);
+            var splitPieces = 0;
             var namesClock = System.Diagnostics.Stopwatch.StartNew();
             long localTicks = 0, globalTicks = 0;
             var namedTargets = new HashSet<Entity>();
@@ -2337,6 +2339,25 @@ namespace cs2_osm_importer
                 ConsiderQueuedSegmentMatches(spatialIndex, segmentArrays, startPos, endPos, endPos, edgeMid, edgeDir, cellSize, ref bestIndex, ref bestEndpointScore, ref bestMidScore, ref dirMismatchCount);
                 ConsiderQueuedSegmentMatches(spatialIndex, segmentArrays, startPos, endPos, edgeMid, edgeMid, edgeDir, cellSize, ref bestIndex, ref bestEndpointScore, ref bestMidScore, ref dirMismatchCount);
                 localTicks += System.Diagnostics.Stopwatch.GetTimestamp() - splitStart;
+
+                // A piece of a segment the game split (where a footway crossing or another road joins it) finds no
+                // segment of its own: its segment is matched already, by another piece. It belongs to that segment's way.
+                // Left unmatched or matched to a segment elsewhere, it lost the way's upgrades: 14 m of Westlake Avenue and
+                // 20 m of Terry Avenue North had no tram track, cutting the South Lake Union streetcar.
+                if (bestIndex < 0 || bestEndpointScore > SplitPieceMaxScore)
+                {
+                    var parent = pieceGrid.FindParent(segmentArrays, startPos, endPos);
+                    // Its own segment, not yet matched: an ordinary match (named as usual).
+                    if (parent >= 0 && !segmentArrays.Matched[parent])
+                        bestIndex = parent;
+                    else if (parent >= 0)
+                    {
+                        splitPieces++;
+                        _generatedEdgeEntities.Add(edgeEntity);
+                        _generatedEdgeWays[edgeEntity] = _queuedSegmentInfos[parent].Way;
+                        continue;
+                    }
+                }
 
                 if (bestIndex < 0)
                 {
@@ -2386,7 +2407,7 @@ namespace cs2_osm_importer
             _roadNamesApplied = true;
             Mod.log.Info(
                 $"Deferred {proxCheckCount} road names for SetCustomName on aggregates (UIUpdate). " +
-                $"{namedCount} total edge matches, {proxMissCount} unmatched edges, " +
+                $"{namedCount} total edge matches, {splitPieces} pieces of split segments, {proxMissCount} unmatched edges, " +
                 $"{dirMismatchCount} direction mismatches skipped, {globalFallbackCount} global fallbacks. " +
                 $"{newEdges.Count} new edges, {_queuedSegmentInfos.Count} queued segments; matching took {namesClock.Elapsed.TotalSeconds:F1} s " +
                 $"(nearby {localTicks / (double)System.Diagnostics.Stopwatch.Frequency:F1} s, anywhere {globalTicks / (double)System.Diagnostics.Stopwatch.Frequency:F1} s).");
@@ -2440,6 +2461,8 @@ namespace cs2_osm_importer
             var upgradedNodes = 0;
             var chunkEntities = new HashSet<Entity>();
             var touchedNodes = new HashSet<Entity>();
+            var trackEdges = new HashSet<Entity>();
+            var tramStreetGaps = new List<Entity>();
 
             // Each mapped crossing marks the one node nearest to it. Marking every node within 6 m drew two or three
             // rows of stripes wherever the game had short edges there (a 2 m edge on Denny Way, two ways meeting at
@@ -2493,7 +2516,10 @@ namespace cs2_osm_importer
                     flags.m_Left = (flags.m_Left & ~CompositionFlags.Side.SecondaryLane) | CompositionFlags.Side.PrimaryTrack;
                     flags.m_Right = (flags.m_Right & ~CompositionFlags.Side.SecondaryLane) | CompositionFlags.Side.PrimaryTrack;
                     tramEdges++;
+                    trackEdges.Add(edgeEntity);
                 }
+                else if (way.TramStretches.Count > 0)
+                    tramStreetGaps.Add(edgeEntity);
 
                 if (HasAnyFlags(flags) && MergeUpgradedFlags(edgeEntity, flags))
                 {
@@ -2509,11 +2535,94 @@ namespace cs2_osm_importer
                 ApplyNodeRoadServiceUpgrades(way, edge.m_End, nodeLookup[edge.m_End].m_Position, touchedNodes, chunkEntities, ref upgradedNodes);
             }
 
+            var gapsFilled = FillTramStreetGaps(tramStreetGaps, trackEdges, edgeLookup, curveLookup, chunkEntities);
+            tramEdges += gapsFilled;
+
             if (_activeGenerateOptions == null || _activeGenerateOptions.GenerateCrosswalks)
                 TrimMinorJunctionCrosswalks(chunkEntities);
 
             MarkChunksDirty(chunkEntities);
-            Mod.log.Info($"Applied road service upgrade flags to {upgradedEdges} generated edges and {upgradedNodes} generated nodes ({tramEdges} edges given tram tracks).");
+            Mod.log.Info($"Applied road service upgrade flags to {upgradedEdges} generated edges and {upgradedNodes} generated nodes ({tramEdges} edges given tram tracks, {gapsFilled} of them gaps between two).");
+        }
+
+        // A gap in a street's tram track no longer than this is filled (FillTramStreetGaps).
+        private const float TramGapMaxMeters = 60f;
+        // ... when the track on each side continues it within this angle.
+        private static readonly float TramGapCos = math.cos(math.radians(30f));
+
+        /// <summary>
+        /// A piece of a tram street left without track between two pieces that have it, in line with both, gets the track
+        /// too. The street run's stretches (OsmParser.MergeStreetTrams) miss short pieces now and then: the 14 m of
+        /// Westlake Avenue between two footway crossings, the first 20 m of Terry Avenue North past Republican Street.
+        /// Each gap cut the South Lake Union streetcar in two, and every stop on the line was "Pathfind Failed".
+        /// </summary>
+        private int FillTramStreetGaps(List<Entity> gaps, HashSet<Entity> trackEdges, ComponentLookup<Edge> edgeLookup,
+            ComponentLookup<Curve> curveLookup, HashSet<Entity> chunkEntities)
+        {
+            // The direction an edge leaves 'node' in.
+            float2 Away(Entity e, Entity node)
+            {
+                var c = curveLookup[e].m_Bezier;
+                var edge = edgeLookup[e];
+                var d = edge.m_Start == node ? c.b.xz - c.a.xz : c.c.xz - c.d.xz;
+                if (math.lengthsq(d) < 1e-4f)
+                    d = edge.m_Start == node ? c.d.xz - c.a.xz : c.a.xz - c.d.xz;
+                return math.normalizesafe(d);
+            }
+
+            bool ContinuedAt(Entity e, Entity node)
+            {
+                if (node == Entity.Null || !EntityManager.HasBuffer<ConnectedEdge>(node))
+                    return false;
+                var away = Away(e, node);
+                foreach (var ce in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+                {
+                    var other = ce.m_Edge;
+                    if (other == e || !trackEdges.Contains(other) || !curveLookup.HasComponent(other) || !edgeLookup.HasComponent(other))
+                        continue;
+                    var o = edgeLookup[other];
+                    if (o.m_Start != node && o.m_End != node)
+                        continue;
+                    if (math.dot(away, Away(other, node)) < -TramGapCos)
+                        return true;
+                }
+                return false;
+            }
+
+            var filled = 0;
+            // A gap of two pieces fills from both ends over two passes.
+            for (var pass = 0; pass < 3; pass++)
+            {
+                var found = new List<Entity>();
+                foreach (var e in gaps)
+                {
+                    if (trackEdges.Contains(e) || !EntityManager.Exists(e) || !edgeLookup.HasComponent(e) || !curveLookup.HasComponent(e))
+                        continue;
+                    if (curveLookup[e].m_Length > TramGapMaxMeters)
+                        continue;
+                    var edge = edgeLookup[e];
+                    if (ContinuedAt(e, edge.m_Start) && ContinuedAt(e, edge.m_End))
+                        found.Add(e);
+                }
+                if (found.Count == 0)
+                    break;
+                foreach (var e in found)
+                {
+                    var up = EntityManager.HasComponent<Upgraded>(e) ? EntityManager.GetComponentData<Upgraded>(e) : default;
+                    up.m_Flags.m_Left = (up.m_Flags.m_Left & ~CompositionFlags.Side.SecondaryLane) | CompositionFlags.Side.PrimaryTrack;
+                    up.m_Flags.m_Right = (up.m_Flags.m_Right & ~CompositionFlags.Side.SecondaryLane) | CompositionFlags.Side.PrimaryTrack;
+                    if (EntityManager.HasComponent<Upgraded>(e))
+                        EntityManager.SetComponentData(e, up);
+                    else
+                        EntityManager.AddComponentData(e, up);
+                    if (!EntityManager.HasComponent<Updated>(e))
+                        EntityManager.AddComponent<Updated>(e);
+                    chunkEntities.Add(e);
+                    trackEdges.Add(e);
+                    filled++;
+                }
+            }
+            return filled;
         }
 
         // Nodes that carry a mapped crossing's crosswalk upgrade (the nearest node to each crossing).
@@ -3268,6 +3377,87 @@ namespace cs2_osm_importer
         }
 
         /// <summary>The queued segments' points and directions as arrays, and which are matched, for name matching.</summary>
+        // A local match scoring worse than this (squared metres, both ends) is checked for being a split piece first.
+        private const float SplitPieceMaxScore = 25f;
+
+        /// <summary>
+        /// Finds the queued segment an edge is a piece of: both its ends within SplitPieceMeters of the segment's line
+        /// (start, middle, end) and between its ends, running the same way.
+        /// </summary>
+        private sealed class SplitPieceGrid
+        {
+            private const float CellSize = 32f;
+            private const float SplitPieceMeters = 1.5f;
+            private readonly Dictionary<long, List<int>> _cells = new Dictionary<long, List<int>>();
+
+            private static long Key(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
+
+            public SplitPieceGrid(SegmentArrays segments)
+            {
+                for (var i = 0; i < segments.Start.Length; i++)
+                {
+                    var min = math.min(math.min(segments.Start[i].xz, segments.End[i].xz), segments.Mid[i].xz) - SplitPieceMeters;
+                    var max = math.max(math.max(segments.Start[i].xz, segments.End[i].xz), segments.Mid[i].xz) + SplitPieceMeters;
+                    // A segment longer than a few hundred metres is no split piece's parent worth the cells.
+                    if (math.any(max - min > 1000f))
+                        continue;
+                    for (var cx = (int)math.floor(min.x / CellSize); cx <= (int)math.floor(max.x / CellSize); cx++)
+                        for (var cz = (int)math.floor(min.y / CellSize); cz <= (int)math.floor(max.y / CellSize); cz++)
+                        {
+                            if (!_cells.TryGetValue(Key(cx, cz), out var list))
+                                _cells[Key(cx, cz)] = list = new List<int>(4);
+                            list.Add(i);
+                        }
+                }
+            }
+
+            // Distance from p to the polyline start-mid-end, and whether p projects inside it (not past either end).
+            private static float Distance(float2 p, float2 a, float2 m, float2 b, out bool inside)
+            {
+                float Seg(float2 s, float2 e, out float t)
+                {
+                    var se = e - s;
+                    var len2 = math.lengthsq(se);
+                    t = len2 > 1e-6f ? math.dot(p - s, se) / len2 : 0f;
+                    return math.distance(p, s + se * math.saturate(t));
+                }
+                var d1 = Seg(a, m, out var t1);
+                var d2 = Seg(m, b, out var t2);
+                inside = d1 <= d2 ? t1 >= -0.01f : t2 <= 1.01f;
+                return math.min(d1, d2);
+            }
+
+            public int FindParent(SegmentArrays segments, float3 edgeStart, float3 edgeEnd)
+            {
+                var mid = (edgeStart.xz + edgeEnd.xz) * 0.5f;
+                if (!_cells.TryGetValue(Key((int)math.floor(mid.x / CellSize), (int)math.floor(mid.y / CellSize)), out var list))
+                    return -1;
+                var edgeDir = math.normalizesafe(edgeEnd.xz - edgeStart.xz);
+                var best = -1;
+                var bestD = float.MaxValue;
+                foreach (var i in list)
+                {
+                    if (math.abs(math.dot(edgeDir, math.normalizesafe(segments.End[i].xz - segments.Start[i].xz))) < 0.9f)
+                        continue;
+                    if (math.abs(edgeStart.y - segments.Mid[i].y) > 6f && math.abs(edgeEnd.y - segments.Mid[i].y) > 6f)
+                        continue;
+                    var a = segments.Start[i].xz;
+                    var m = segments.Mid[i].xz;
+                    var b = segments.End[i].xz;
+                    var ds = Distance(edgeStart.xz, a, m, b, out var inS);
+                    var de = Distance(edgeEnd.xz, a, m, b, out var inE);
+                    if (!inS || !inE || ds > SplitPieceMeters || de > SplitPieceMeters)
+                        continue;
+                    if (ds + de < bestD)
+                    {
+                        bestD = ds + de;
+                        best = i;
+                    }
+                }
+                return best;
+            }
+        }
+
         private sealed class SegmentArrays
         {
             public readonly float3[] Start, End, Mid, Dir;

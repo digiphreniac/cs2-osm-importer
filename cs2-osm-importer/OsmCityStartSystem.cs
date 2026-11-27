@@ -90,6 +90,11 @@ namespace cs2_osm_importer
                 _framesUntilWaterFlow = -1;
                 ApplyWaterNetworkSetting();
             }
+            if (_framesUntilTramRebuild >= 0 && --_framesUntilTramRebuild <= 0)
+            {
+                _framesUntilTramRebuild = -1;
+                StartTramLaneRebuild();
+            }
             if (_framesUntilTramRestore >= 0 && --_framesUntilTramRestore <= 0)
             {
                 _framesUntilTramRestore = -1;
@@ -146,7 +151,7 @@ namespace cs2_osm_importer
             }
             if (nodesTouched > 0)
                 Mod.log.Info($"New city: refreshed {nodesTouched} network junctions so the game rebuilds their lanes (crosswalks were missing).");
-            StartTramLaneRebuild();
+            _framesUntilTramRebuild = TramRebuildDelayFrames;
             _framesUntilZoning = ZoningDelayFrames;
             _framesUntilAccessRecheck = AccessRecheckDelayFrames;
             _framesUntilTransitLines = TransitLinesDelayFrames;
@@ -264,6 +269,11 @@ namespace cs2_osm_importer
         private const int TramRestoreFrames = 30;
         private readonly System.Collections.Generic.List<(Entity Edge, Upgraded Original)> _tramEdges = new System.Collections.Generic.List<(Entity Edge, Upgraded Original)>();
         private int _framesUntilTramRestore = -1;
+        // The street tram lane rebuild waits this long after the junction refresh. Started in the same frame, on a full
+        // Seattle map (195,600 junctions refreshed) it left track lanes unjoined at plain joins between two tram edges on
+        // South Jackson Street, cutting the First Hill streetcar; the same flip a moment later joined them.
+        private const int TramRebuildDelayFrames = 60;
+        private int _framesUntilTramRebuild = -1;
 
         private void StartTramLaneRebuild()
         {
@@ -280,7 +290,13 @@ namespace cs2_osm_importer
                 var up = EntityManager.GetComponentData<Upgraded>(e);
                 if (((up.m_Flags.m_Left | up.m_Flags.m_Right) & track) == 0)
                     continue;
-                _tramEdges.Add((e, up));
+                // Restored without bike lanes: with both on a road the game's pathfinder finds no tram route along it
+                // (OsmImportSystem.ApplyRoadServiceUpgrades leaves them off). Seven South Jackson Street edges in a full
+                // Seattle map still had both and cut the First Hill streetcar; this also mends maps saved like that.
+                var restored = up;
+                restored.m_Flags.m_Left &= ~bike;
+                restored.m_Flags.m_Right &= ~bike;
+                _tramEdges.Add((e, restored));
                 up.m_Flags.m_Left ^= bike;
                 up.m_Flags.m_Right ^= bike;
                 EntityManager.SetComponentData(e, up);

@@ -432,7 +432,18 @@ namespace cs2_osm_importer
                 if (!EntityManager.HasComponent<NetData>(prefab))
                     return false;
                 var layers = EntityManager.GetComponentData<NetData>(prefab).m_ConnectLayers;
-                return mode == OsmTransitMode.Tram ? (layers & Layer.TramTrack) != 0 : (layers & Layer.Road) != 0;
+                if (mode == OsmTransitMode.Tram)
+                    return (layers & Layer.TramTrack) != 0;
+                if ((layers & Layer.Road) == 0 || !EntityManager.HasComponent<RoadData>(prefab))
+                    return false;
+                // Buses can't stop on a highway (OSM maps freeway stations such as SR-520's on the motorway itself) or use a
+                // pedestrian street (its car lanes are for service vehicles): stops there left whole lines "Pathfind Failed"
+                // in Seattle. The stop goes to the nearest ordinary street instead.
+                if ((EntityManager.GetComponentData<RoadData>(prefab).m_Flags & Game.Prefabs.RoadFlags.UseHighwayRules) != 0)
+                    return false;
+                var name = _prefabSystem.GetPrefabName(prefab);
+                return name.IndexOf("Pedestrian", StringComparison.OrdinalIgnoreCase) < 0 &&
+                       name.IndexOf("Highway", StringComparison.OrdinalIgnoreCase) < 0;
             }
 
             StopSpot? Nearest(float2 at, OsmTransitMode mode)
