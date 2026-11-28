@@ -22,14 +22,69 @@ namespace cs2_osm_importer
     /// </summary>
     public partial class OsmCityStartSystem
     {
-        // After the junction refresh, once the stops' lanes are rebuilt.
-        private const int TransitLinesDelayFrames = 240;
+        // After the junction refresh, once the stops' lanes are rebuilt, and after the street tram lane rebuild
+        // (TramRebuildDelayFrames, then two passes of TramRestoreFrames) so the tram lines path along the rebuilt lanes.
+        private const int TransitLinesDelayFrames = 1200;
         // A line's stop is the placed stop this close to the position Generate saved.
         private const float TransitStopFindMeters = 3f;
         // A file is this map's when this share of its stops is found.
         private const float TransitMinMatch = 0.8f;
         private int _framesUntilTransitLines = -1;
         private readonly List<Entity> _transitLineDefinitions = new List<Entity>();
+
+        // Some time after the lines are created, once their stop-to-stop paths are found, lines with a leg that has no
+        // path are logged. The usual cause is a streetcar line that ends in the street: real double-ended streetcars
+        // reverse on street track, but CS2 trams only reverse at the dead end of a separate tram track, so the legs
+        // that turn back at that end have no path. The importer builds no turnaround of its own (it would be track the
+        // city does not have, on land beside the street); when the player builds one, the game re-paths every tram line
+        // (RoutePathSystem re-paths segments of the type of any lanes a tool applies) and the line starts working.
+        private const int LineCheckDelayFrames = 1800;
+        private int _framesUntilLineCheck = -1;
+        private readonly List<(Entity Route, OsmTransitMode Mode, string Label)> _createdLines = new List<(Entity, OsmTransitMode, string)>();
+
+        private void ReportUnroutedLines()
+        {
+            try
+            {
+                var broken = 0;
+                foreach (var (route, mode, label) in _createdLines)
+                {
+                    if (!EntityManager.Exists(route) || !EntityManager.HasBuffer<RouteSegment>(route))
+                        continue;
+                    var segments = EntityManager.GetBuffer<RouteSegment>(route, true);
+                    var failed = new List<int>();
+                    for (var i = 0; i < segments.Length; i++)
+                    {
+                        var s = segments[i].m_Segment;
+                        if (!EntityManager.HasComponent<Game.Pathfind.PathInformation>(s))
+                            continue;
+                        if (EntityManager.HasComponent<Game.Pathfind.PathOwner>(s) &&
+                            (EntityManager.GetComponentData<Game.Pathfind.PathOwner>(s).m_State & Game.Pathfind.PathFlags.Pending) != 0)
+                            continue;
+                        if (EntityManager.GetComponentData<Game.Pathfind.PathInformation>(s).m_Distance < 0f)
+                            failed.Add(i);
+                    }
+                    if (failed.Count == 0)
+                        continue;
+                    broken++;
+                    var legs = string.Join(", ", failed.Select(i => $"stop {i + 1} to {(i + 1) % segments.Length + 1}"));
+                    var hint = mode == OsmTransitMode.Tram
+                        ? " If the line ends in the street, its trams cannot turn there: CS2 trams only reverse at the end of a separate tram track. Build a turning loop or a short dead-end tram track at that end and the line re-routes by itself."
+                        : "";
+                    Mod.log.Info($"New city: {mode} line '{label}' has no route for {failed.Count} of its {segments.Length} legs ({legs}); those stops show as unreachable.{hint}");
+                }
+                if (broken == 0)
+                    Mod.log.Info($"New city: all {_createdLines.Count} transit lines have a route between every pair of stops.");
+            }
+            catch (Exception ex)
+            {
+                Mod.log.Error(ex);
+            }
+            finally
+            {
+                _createdLines.Clear();
+            }
+        }
 
         // Line names wait for the UI phase (OsmImporterUISystem): NameSystem.SetCustomName records a command on the
         // end-of-frame barrier, which refuses new command buffers during the tool update the lines are created in.
@@ -241,7 +296,10 @@ namespace cs2_osm_importer
                     PendingLineNames.Add((route, label));
                     named++;
                 }
+                _createdLines.Add((route, line.Mode, label.Length > 0 ? label : line.Mode.ToString()));
             }
+            if (_createdLines.Count > 0)
+                _framesUntilLineCheck = LineCheckDelayFrames;
             Mod.log.Info($"New city: created {created.Count} of {planned.Count} transit lines from {fileName} ({saved} saved; {named} named after OSM). " +
                          "They get vehicles once the city has a bus or tram depot.");
         }

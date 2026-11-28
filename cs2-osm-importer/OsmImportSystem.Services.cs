@@ -530,9 +530,12 @@ namespace cs2_osm_importer
             // A road wholly inside the grounds that ends inside them (a school's access road or loop, a dead end into the
             // playground): the campus's own, so it gives way like its driveways. A public street never qualifies: both its
             // ends meet other streets outside the grounds.
+            // Never on an essential service's search square: that is no campus, and a public street the game split into
+            // short pieces (at a junction and a footway crossing) passed the test there. A clinic or water tower placed
+            // near Westlake Avenue and Virginia Street in full Seattle took both streets' pieces and cut the streetcar.
             bool CampusRoad(ServiceNetIndex.Hit h)
             {
-                if (!service.IsSite || !h.Road || EntityManager.HasComponent<Owner>(h.Edge) || !OnSite(h.EdgeA) || !OnSite(h.EdgeB) ||
+                if (!service.IsSite || service.IsSearchSquare || !h.Road || EntityManager.HasComponent<Owner>(h.Edge) || !OnSite(h.EdgeA) || !OnSite(h.EdgeB) ||
                     !EntityManager.HasComponent<Edge>(h.Edge))
                     return false;
                 var edge = EntityManager.GetComponentData<Edge>(h.Edge);

@@ -34,6 +34,10 @@ namespace cs2_osm_importer
     {
         private enum TransitStep { NotStarted, ConnectingYards, PlaceStops, WaitingForApply, Done }
 
+        // Two stops facing the same way are on one curb when they stand less than this apart across it.
+        private const float TransitStopSameCurbMeters = 3f;
+        // How far behind a tram stop's curb another carriageway's tram street counts as across a median.
+        private const float TransitMedianProbeMeters = 4f;
         // Farthest an OSM stop may be from the sidewalk it is placed on (OSM platforms are often drawn a little off).
         private const float TransitStopSnapMeters = 25f;
         // Two OSM stops of one mode closer than this on the same side of a street are one stop (a platform and its
@@ -49,7 +53,8 @@ namespace cs2_osm_importer
         private readonly HashSet<Entity> _transitStopEdges = new HashSet<Entity>();
         private int _queuedTransitStops;
         // Where each stop went (mode, world position), for matching the OSM lines to them.
-        private readonly List<(OsmTransitMode Mode, float3 Position)> _placedTransitStops = new List<(OsmTransitMode, float3)>();
+        // Facing: the stop's direction, towards the street from its curb (zero for rail stop markers, which serve their own track).
+        private readonly List<(OsmTransitMode Mode, float3 Position, float2 Facing)> _placedTransitStops = new List<(OsmTransitMode, float3, float2)>();
         // A line's OSM stop is the placed stop of its mode this close to it, on the side its vehicle drives on.
         private const float TransitLineStopMatchMeters = 40f;
         // Rail: OSM routes list stop positions or platforms anywhere along a platform up to ~200 m long.
@@ -432,6 +437,12 @@ namespace cs2_osm_importer
                 if (!EntityManager.HasComponent<NetData>(prefab))
                     return false;
                 var layers = EntityManager.GetComponentData<NetData>(prefab).m_ConnectLayers;
+                // A lone piece joined to nothing at either end (a street the map edge cut off) can't be reached: a stop
+                // on one at Seattle's south edge left route 50 unable to path to it or away from it.
+                var ends = EntityManager.GetComponentData<Edge>(edge);
+                if (EntityManager.GetBuffer<ConnectedEdge>(ends.m_Start, true).Length <= 1 &&
+                    EntityManager.GetBuffer<ConnectedEdge>(ends.m_End, true).Length <= 1)
+                    return false;
                 if (mode == OsmTransitMode.Tram)
                     return (layers & Layer.TramTrack) != 0;
                 if ((layers & Layer.Road) == 0 || !EntityManager.HasComponent<RoadData>(prefab))
@@ -492,8 +503,76 @@ namespace cs2_osm_importer
                 return best;
             }
 
+            // The spot on the street's other sidewalk across from 'spot' (same edge, facing the other way).
+            StopSpot? Opposite(StopSpot spot)
+            {
+                var edge = spot.Edge;
+                var geometry = EntityManager.GetComponentData<EdgeGeometry>(edge);
+                var composition = EntityManager.GetComponentData<Composition>(edge).m_Edge;
+                var compositionData = EntityManager.GetComponentData<NetCompositionData>(composition);
+                var areas = EntityManager.GetBuffer<NetCompositionArea>(composition, true);
+                StopSpot? best = null;
+                foreach (var segment in new[] { geometry.m_Start, geometry.m_End })
+                    for (var i = 0; i < areas.Length; i++)
+                    {
+                        var area = areas[i];
+                        if ((area.m_Flags & NetAreaFlags.Buildable) == 0 || (area.m_Flags & NetAreaFlags.Median) != 0)
+                            continue;
+                        var curve = MathUtils.Lerp(segment.m_Left, segment.m_Right, area.m_SnapPosition.x / compositionData.m_Width + 0.5f);
+                        var distance = MathUtils.Distance(curve.xz, spot.Position.xz, out var t);
+                        var tangent = math.normalizesafe(MathUtils.Tangent(curve, t).xz);
+                        var direction = (area.m_Flags & NetAreaFlags.Invert) != 0 ? MathUtils.Right(tangent) : MathUtils.Left(tangent);
+                        if (math.dot(direction, spot.Direction) > -0.5f || (best.HasValue && distance >= best.Value.Distance))
+                            continue;
+                        var position = MathUtils.Position(curve, t);
+                        position.y += area.m_Position.y;
+                        best = new StopSpot { Edge = edge, Position = position, Direction = direction, Distance = distance, Elevation = spot.Elevation };
+                    }
+                return best;
+            }
+
             var placed = new List<(OsmTransitMode Mode, StopSpot Spot)>();
-            int noPrefab = 0, noStreet = 0, duplicate = 0;
+            var mirrored = 0;
+            // A placed stop of the mode facing the same way, close along the same curb. One across a median on the other
+            // carriageway faces the same way but stands metres off the curb line: it serves other track (it blocked the
+            // First Hill streetcar's eastbound stops on South Jackson Street).
+            bool SameCurb((OsmTransitMode Mode, StopSpot Spot) p, OsmTransitMode mode, StopSpot spot) =>
+                p.Mode == mode && math.dot(p.Spot.Direction, spot.Direction) > 0.5f &&
+                math.distancesq(p.Spot.Position.xz, spot.Position.xz) < TransitStopMinSpacing * TransitStopMinSpacing &&
+                math.abs(math.dot(p.Spot.Position.xz - spot.Position.xz, spot.Direction)) < TransitStopSameCurbMeters;
+
+            // A tram stop on a street curb that backs onto another carriageway with tram track (a median between the two
+            // halves of a divided street). The game joins a stop to the nearest track lane, which there is the other
+            // carriageway's, running the other way: South Lake Union's Fairview stops (an OSM platform in the median)
+            // served the opposite direction and the line could not path to them.
+            bool FacesOtherTramCarriageway(StopSpot spot)
+            {
+                if (!EntityManager.HasComponent<Road>(spot.Edge))
+                    return false;
+                var behind = spot.Position.xz - spot.Direction * TransitMedianProbeMeters;
+                var cx = (int)math.floor(behind.x / cell);
+                var cz = (int)math.floor(behind.y / cell);
+                for (var x = cx - 1; x <= cx + 1; x++)
+                    for (var z = cz - 1; z <= cz + 1; z++)
+                    {
+                        if (!grid.TryGetValue((x, z), out var list))
+                            continue;
+                        foreach (var edge in list)
+                        {
+                            if (edge == spot.Edge || !EntityManager.HasComponent<Road>(edge) || !Serves(edge, OsmTransitMode.Tram) ||
+                                !EntityManager.HasComponent<Upgraded>(edge))
+                                continue;
+                            var flags = EntityManager.GetComponentData<Upgraded>(edge).m_Flags;
+                            if (((flags.m_Left | flags.m_Right) & CompositionFlags.Side.PrimaryTrack) == 0)
+                                continue;
+                            var width = EntityManager.GetComponentData<NetCompositionData>(EntityManager.GetComponentData<Composition>(edge).m_Edge).m_Width;
+                            if (MathUtils.Distance(EntityManager.GetComponentData<Curve>(edge).m_Bezier.xz, behind, out _) < width * 0.5f)
+                                return true;
+                        }
+                    }
+                return false;
+            }
+            int noPrefab = 0, noStreet = 0, duplicate = 0, median = 0;
             foreach (var stop in stops)
             {
                 var prefab = prefabByMode[stop.Mode];
@@ -507,21 +586,46 @@ namespace cs2_osm_importer
                     noStreet++;
                     continue;
                 }
+                var medianOnly = false;
+                if (stop.Mode == OsmTransitMode.Tram && FacesOtherTramCarriageway(spot))
+                {
+                    if (Opposite(spot) is StopSpot outer && !FacesOtherTramCarriageway(outer))
+                    {
+                        spot = outer;
+                        medianOnly = true;
+                        median++;
+                    }
+                }
                 // Same side of the same street (facing the same way) and close: already there.
-                if (placed.Any(p => p.Mode == stop.Mode && math.dot(p.Spot.Direction, spot.Direction) > 0.5f &&
-                                    math.distancesq(p.Spot.Position.xz, spot.Position.xz) < TransitStopMinSpacing * TransitStopMinSpacing))
+                if (placed.Any(p => SameCurb(p, stop.Mode, spot)))
                 {
                     duplicate++;
                     continue;
                 }
                 placed.Add((stop.Mode, spot));
-                _placedTransitStops.Add((stop.Mode, spot.Position));
+                _placedTransitStops.Add((stop.Mode, spot.Position, spot.Direction));
                 QueueTransitStop(prefab, spot, (int)(stop.Id & 0x7FFFFFFF));
+
+                // A tram stop serves the track on its own side of the street. Streetcar stops are often mapped as one
+                // platform in the middle of the street or between two carriageways (South Jackson Street), so the side
+                // nearest the platform can be the other direction's: the First Hill streetcar's eastbound stops served
+                // the westbound track, and the line could not path. The stop across the street is placed as well; each
+                // direction of a line takes the one on its driving side (SaveTransitLines).
+                // A stop moved off a median curb is not mirrored back onto it.
+                if (stop.Mode == OsmTransitMode.Tram && !medianOnly &&
+                    Opposite(spot) is StopSpot other && !FacesOtherTramCarriageway(other) && !placed.Any(p => SameCurb(p, stop.Mode, other)))
+                {
+                    placed.Add((stop.Mode, other));
+                    _placedTransitStops.Add((stop.Mode, other.Position, other.Direction));
+                    QueueTransitStop(prefab, other, (int)((stop.Id + 1) & 0x7FFFFFFF));
+                    mirrored++;
+                }
             }
 
             Mod.log.Info($"Transit stops: {placed.Count} of {stops.Count} OSM bus and tram stops queued " +
                          $"({placed.Count(p => p.Mode == OsmTransitMode.Bus)} bus, {placed.Count(p => p.Mode == OsmTransitMode.Tram)} tram); " +
-                         $"{noStreet} with no street sidewalk within {TransitStopSnapMeters:F0} m, {duplicate} duplicates, {noPrefab} with no prefab.");
+                         $"{noStreet} with no street sidewalk within {TransitStopSnapMeters:F0} m, {duplicate} duplicates, {noPrefab} with no prefab; " +
+                         $"{mirrored} tram stops also placed across the street for the other direction, {median} moved off a median to the outer curb.");
             QueueRailStops(stations, railMarkers);
             return _queuedTransitStops > 0;
         }
@@ -563,7 +667,7 @@ namespace cs2_osm_importer
                     var driveSide = new float2(travel.y, -travel.x) * (leftHand ? -1f : 1f);
                     float3? best = null;
                     var bestScore = float.MaxValue;
-                    foreach (var (mode, position) in _placedTransitStops)
+                    foreach (var (mode, position, facing) in _placedTransitStops)
                     {
                         if (mode != first.Mode)
                             continue;
@@ -571,8 +675,12 @@ namespace cs2_osm_importer
                         var distance = math.length(offset);
                         if (distance > matchMeters)
                             continue;
-                        // A stop on the far side of the street serves the other direction.
-                        var score = distance + (math.dot(offset, driveSide) < -2f ? matchMeters : 0f);
+                        // A street stop serves the lane by its own curb: one facing towards the driving side stands on the far curb and
+                        // serves the other direction. (Judged by where it stands from the OSM stop, a stop on the median curb of the right
+                        // carriageway looked right: the First Hill streetcar's eastbound stops on South Jackson Street, whose
+                        // platforms are mapped between the carriageways, took the westbound track.) Rail markers: by position.
+                        var wrongSide = math.lengthsq(facing) > 0f ? math.dot(facing, driveSide) > 0.3f : math.dot(offset, driveSide) < -2f;
+                        var score = distance + (wrongSide ? matchMeters : 0f);
                         if (score < bestScore)
                         {
                             bestScore = score;
@@ -731,7 +839,7 @@ namespace cs2_osm_importer
                         : 0f;
                     QueueTransitStop(marker, new StopSpot { Edge = edge, Position = point, Direction = MathUtils.Left(tangent), Elevation = elevation },
                         (int)(station.Id & 0x7FFFFFFF));
-                    _placedTransitStops.Add((station.Mode, point));
+                    _placedTransitStops.Add((station.Mode, point, float2.zero));
                 }
                 placed++;
             }

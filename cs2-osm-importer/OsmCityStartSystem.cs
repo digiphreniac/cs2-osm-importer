@@ -126,6 +126,11 @@ namespace cs2_osm_importer
                 _framesUntilTransitLines = -1;
                 CreateSavedTransitLines();
             }
+            if (_framesUntilLineCheck >= 0 && --_framesUntilLineCheck <= 0)
+            {
+                _framesUntilLineCheck = -1;
+                ReportUnroutedLines();
+            }
             if (_framesUntilRefresh < 0 || --_framesUntilRefresh > 0)
                 return;
             _framesUntilRefresh = -1;
@@ -151,6 +156,7 @@ namespace cs2_osm_importer
             }
             if (nodesTouched > 0)
                 Mod.log.Info($"New city: refreshed {nodesTouched} network junctions so the game rebuilds their lanes (crosswalks were missing).");
+            _tramPass = 0;
             _framesUntilTramRebuild = TramRebuildDelayFrames;
             _framesUntilZoning = ZoningDelayFrames;
             _framesUntilAccessRecheck = AccessRecheckDelayFrames;
@@ -266,14 +272,55 @@ namespace cs2_osm_importer
         // built; marking the edge Updated keeps them). A real change of the edge's composition rebuilds them: verified in
         // game by adding bike lanes and taking them off again. Taking the tram track itself off and back does not work
         // (it left every junction without tram lanes), so the bike-lane flag is flipped for a few frames and restored.
-        private const int TramRestoreFrames = 30;
+        private const int TramRestoreFrames = 120;
         private readonly System.Collections.Generic.List<(Entity Edge, Upgraded Original)> _tramEdges = new System.Collections.Generic.List<(Entity Edge, Upgraded Original)>();
         private int _framesUntilTramRestore = -1;
         // The street tram lane rebuild waits this long after the junction refresh. Started in the same frame, on a full
         // Seattle map (195,600 junctions refreshed) it left track lanes unjoined at plain joins between two tram edges on
         // South Jackson Street, cutting the First Hill streetcar; the same flip a moment later joined them.
-        private const int TramRebuildDelayFrames = 60;
+        private const int TramRebuildDelayFrames = 600;
         private int _framesUntilTramRebuild = -1;
+
+        // The rebuild runs in two passes, neighbouring tram edges in different ones: flipped together, two edges meeting
+        // at a plain join often came back with track lanes that did not meet there (13 such joins on South Jackson Street
+        // in a full Seattle map); flipping one edge while its neighbour stays put joined them every time.
+        private const int TramRebuildPasses = 2;
+        private const int TramPassGapFrames = 60;
+        private int _tramPass;
+        private readonly System.Collections.Generic.Dictionary<Entity, int> _tramEdgePass = new System.Collections.Generic.Dictionary<Entity, int>();
+
+        // Colours the street tram edges so that edges meeting at a node get different passes where possible (a walk along
+        // each chain of tram edges alternates; junctions with more legs take what they get).
+        private void AssignTramPasses(System.Collections.Generic.List<Entity> tramEdges)
+        {
+            _tramEdgePass.Clear();
+            var set = new System.Collections.Generic.HashSet<Entity>(tramEdges);
+            foreach (var start in tramEdges)
+            {
+                if (_tramEdgePass.ContainsKey(start))
+                    continue;
+                _tramEdgePass[start] = 0;
+                var queue = new System.Collections.Generic.Queue<Entity>();
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    var e = queue.Dequeue();
+                    var edge = EntityManager.GetComponentData<Edge>(e);
+                    foreach (var node in new[] { edge.m_Start, edge.m_End })
+                    {
+                        if (!EntityManager.HasBuffer<ConnectedEdge>(node))
+                            continue;
+                        foreach (var c in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+                        {
+                            if (c.m_Edge == e || !set.Contains(c.m_Edge) || _tramEdgePass.ContainsKey(c.m_Edge))
+                                continue;
+                            _tramEdgePass[c.m_Edge] = 1 - _tramEdgePass[e];
+                            queue.Enqueue(c.m_Edge);
+                        }
+                    }
+                }
+            }
+        }
 
         private void StartTramLaneRebuild()
         {
@@ -284,12 +331,21 @@ namespace cs2_osm_importer
                 All = new[] { ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Upgraded>() },
                 None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() }
             }).ToEntityArray(Allocator.Temp);
-            _tramEdges.Clear();
+            var tram = new System.Collections.Generic.List<Entity>();
             foreach (var e in edges)
             {
-                var up = EntityManager.GetComponentData<Upgraded>(e);
-                if (((up.m_Flags.m_Left | up.m_Flags.m_Right) & track) == 0)
+                var flags = EntityManager.GetComponentData<Upgraded>(e).m_Flags;
+                if (((flags.m_Left | flags.m_Right) & track) != 0)
+                    tram.Add(e);
+            }
+            if (_tramPass == 0)
+                AssignTramPasses(tram);
+            _tramEdges.Clear();
+            foreach (var e in tram)
+            {
+                if (_tramEdgePass.TryGetValue(e, out var pass) && pass != _tramPass)
                     continue;
+                var up = EntityManager.GetComponentData<Upgraded>(e);
                 // Restored without bike lanes: with both on a road the game's pathfinder finds no tram route along it
                 // (OsmImportSystem.ApplyRoadServiceUpgrades leaves them off). Seven South Jackson Street edges in a full
                 // Seattle map still had both and cut the First Hill streetcar; this also mends maps saved like that.
@@ -317,7 +373,11 @@ namespace cs2_osm_importer
                 restored++;
             }
             _tramEdges.Clear();
-            Mod.log.Info($"New city: rebuilt the lanes of {restored} street tram edges so trams can be routed along them.");
+            Mod.log.Info($"New city: rebuilt the lanes of {restored} street tram edges so trams can be routed along them (pass {_tramPass + 1} of {TramRebuildPasses}).");
+            if (++_tramPass < TramRebuildPasses)
+                _framesUntilTramRebuild = TramPassGapFrames;
+            else
+                _tramPass = 0;
         }
 
         private void MarkEdgeAndNodesUpdated(Entity e)

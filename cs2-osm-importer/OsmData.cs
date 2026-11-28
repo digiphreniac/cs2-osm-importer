@@ -347,6 +347,8 @@ namespace cs2_osm_importer
         // A site (amenity area: school grounds, hospital campus) the vanilla building must fit inside, or a building
         // footprint it must cover without covering the neighbouring buildings in Obstacles.
         public bool IsSite { get; set; }
+        // A search square around a spot (essential services), not mapped grounds: no road on it is the site's own.
+        public bool IsSearchSquare { get; set; }
         public List<float2> Ring { get; } = new List<float2>();
         public List<List<float2>> Obstacles { get; } = new List<List<float2>>();
     }

@@ -241,12 +241,120 @@ namespace cs2_osm_importer
             }
         }
 
+        // A street's last metres into a junction are a kink when they leave it more than this off the tram's line.
+        private static readonly float TramKinkCos = math.cos(math.radians(30f));
+        // ... and lie within this of the junction.
+        private const float TramKinkMeters = 8f;
+        // A tram passes the junction when one of its points is this close to it.
+        private const float TramKinkTramMeters = 3f;
+
+        /// <summary>
+        /// Where a tram runs straight through a junction and a street's last few metres into it bend sharply (the two
+        /// carriageways of South Jackson Street jog 55-60 degrees into the merge at 12th Avenue S within 5 m), the points
+        /// of the bend are dropped, where the street beyond them runs along the track, so the street meets the junction in
+        /// line with it. CS2 builds no track lanes over
+        /// such a bend: the First Hill streetcar stopped there. Only points no other way uses, and none of the street's
+        /// own ends. Returns how many street ends changed.
+        /// </summary>
+        private static int SmoothTramStreetKinks(List<OsmWay> roads, List<OsmWay> ways, List<OsmWay> trams)
+        {
+            var use = new Dictionary<(int, int), int>();
+            foreach (var w in ways)
+            {
+                if (trams.Contains(w))
+                    continue;
+                foreach (var key in w.Points.Select(q => PointKey(q.xz)).Distinct())
+                    use[key] = use.TryGetValue(key, out var c) ? c + 1 : 1;
+            }
+            // Each tram point with the tram's direction there.
+            const float tramCell = 16f;
+            var tramPoints = new Dictionary<(int, int), List<(float2 At, float2 Dir)>>();
+            foreach (var t in trams)
+                for (var i = 0; i < t.Points.Count; i++)
+                {
+                    var q = t.Points[i].xz;
+                    var dir = math.normalizesafe(t.Points[math.min(t.Points.Count - 1, i + 1)].xz - t.Points[math.max(0, i - 1)].xz);
+                    var k = ((int)math.floor(q.x / tramCell), (int)math.floor(q.y / tramCell));
+                    if (!tramPoints.TryGetValue(k, out var l))
+                        tramPoints[k] = l = new List<(float2, float2)>();
+                    l.Add((q, dir));
+                }
+            // The tram's direction at its point nearest to p, if one is within TramKinkTramMeters.
+            bool TramNear(float2 p, out float2 dir)
+            {
+                dir = float2.zero;
+                var best = TramKinkTramMeters;
+                var cx = (int)math.floor(p.x / tramCell);
+                var cz = (int)math.floor(p.y / tramCell);
+                for (var x = cx - 1; x <= cx + 1; x++)
+                    for (var z = cz - 1; z <= cz + 1; z++)
+                        if (tramPoints.TryGetValue((x, z), out var l))
+                            foreach (var (at, d) in l)
+                            {
+                                var dist = math.distance(at, p);
+                                if (dist < best)
+                                {
+                                    best = dist;
+                                    dir = d;
+                                }
+                            }
+                return best < TramKinkTramMeters;
+            }
+            var changed = 0;
+            foreach (var road in roads)
+            {
+                foreach (var atStart in new[] { true, false })
+                {
+                    var pts = road.Points;
+                    if (pts.Count < 3)
+                        break;
+                    var j = atStart ? pts[0] : pts[pts.Count - 1];
+                    if (!use.TryGetValue(PointKey(j.xz), out var ju) || ju < 2 || !TramNear(j.xz, out var tramDir))
+                        continue;
+                    // Inward from the junction: the points of the bend, then the first one beyond it.
+                    var bend = new List<int>();
+                    var far = -1;
+                    for (var s = 1; s < pts.Count - 1; s++)
+                    {
+                        var k = atStart ? s : pts.Count - 1 - s;
+                        if (math.distance(pts[k].xz, j.xz) >= TramKinkMeters)
+                        {
+                            far = k;
+                            break;
+                        }
+                        bend.Add(k);
+                    }
+                    if (bend.Count == 0 || far < 0)
+                        continue;
+                    // A kink: the street's last metres leave the junction across the tram's line, the street beyond them
+                    // runs along it.
+                    var inAlong = math.abs(math.dot(math.normalizesafe(pts[bend[0]].xz - j.xz), tramDir));
+                    var farAlong = math.abs(math.dot(math.normalizesafe(pts[far].xz - j.xz), tramDir));
+                    if (inAlong >= TramKinkCos || farAlong < TramKinkCos)
+                        continue;
+                    if (bend.Any(k => use.TryGetValue(PointKey(pts[k].xz), out var c) && c > 1))
+                        continue;
+                    foreach (var k in bend.OrderByDescending(k => k))
+                    {
+                        if (road.TerrainHeights.Count == pts.Count)
+                            road.TerrainHeights.RemoveAt(k);
+                        pts.RemoveAt(k);
+                    }
+                    changed++;
+                }
+            }
+            return changed;
+        }
+
         private static List<OsmWay> MergeStreetTrams(List<OsmWay> ways)
         {
             var trams = ways.Where(w => string.Equals(w.Highway, "tram", StringComparison.OrdinalIgnoreCase) && w.Points.Count >= 2).ToList();
             if (trams.Count == 0)
                 return ways;
             var roads = ways.Where(CanCarryTram).ToList();
+            var smoothed = SmoothTramStreetKinks(roads, ways, trams);
+            if (smoothed > 0)
+                Mod.log.Info($"Street trams: {smoothed} street ends smoothed where they kinked into a junction the tram runs straight through.");
             const float cell = 32f;
             var grid = new Dictionary<(int, int), List<(OsmWay Road, int Seg)>>();
             foreach (var road in roads)
