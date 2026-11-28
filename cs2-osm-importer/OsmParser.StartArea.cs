@@ -84,6 +84,10 @@ namespace cs2_osm_importer
             doc.Trenches.AddRange(source.Trenches.Where(t => inside(t.Center)));
             doc.ZoneAreas.AddRange(source.ZoneAreas);
             doc.ServiceAreas.AddRange(source.ServiceAreas.Where(a => inside(ParkingGeometry.Centroid(a.Ring))));
+            // Stops inside only; lines whole, like the highways and railways they run on (placement skips stops it has
+            // no road or track for).
+            doc.TransitStops.AddRange(source.TransitStops.Where(s => inside(s.Position)));
+            doc.TransitRoutes.AddRange(source.TransitRoutes);
 
             summary = $"{label}: {whole} ways inside kept, {cut} cut at the area's edge, {dropped} outside left out, " +
                       $"{connections} highway and railway ways{(keepArterials ? " and arterials" : string.Empty)} kept across the map; " +

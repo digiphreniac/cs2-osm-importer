@@ -129,6 +129,13 @@ namespace cs2_osm_importer
         public bool ServicesFirePolice { get; set; } = true;
         public bool ServicesAdminPost { get; set; } = true;
 
+        // Public transport from OSM (advanced, off by default): bus and tram stops and rail and subway stations placed
+        // as vanilla stops and stations, and the OSM lines that serve them. A city pays upkeep for every station and
+        // line, and they only make sense once the streets and tracks are in, so the player opts in.
+        public bool GenerateTransit { get; set; }
+        public bool TransitStops { get; set; } = true;
+        public bool TransitLines { get; set; } = true;
+
         // Zone university and college campuses: their land (mapped campus buildings and grounds) is zoned for offices
         // instead of staying empty like a school's (needs GenerateZoning). The campus's main building is still the
         // vanilla university placed by the service buildings; a vanilla college is 176 x 128 m, too big to add more.
@@ -213,6 +220,52 @@ namespace cs2_osm_importer
         public List<OsmLake> WaterAreas { get; } = new List<OsmLake>();
         public List<OsmPowerLine> PowerLines { get; } = new List<OsmPowerLine>();
         public List<OsmSubstation> Substations { get; } = new List<OsmSubstation>();
+
+        // Public transport (OsmParser.Transit): where passengers board (bus and tram stops, rail and subway stations)
+        // and the lines that serve them (route relations, one per direction). Only read when the import asks for it.
+        public List<OsmTransitStop> TransitStops { get; } = new List<OsmTransitStop>();
+        public List<OsmTransitRoute> TransitRoutes { get; } = new List<OsmTransitRoute>();
+    }
+
+    /// <summary>The vehicle a stop or line is for. Trolleybuses ride as buses; light rail as trams.</summary>
+    internal enum OsmTransitMode : byte
+    {
+        Bus,
+        Tram,
+        Train,
+        Subway,
+    }
+
+    /// <summary>
+    /// A place passengers board: a bus or tram stop (a platform or pole beside the road or track) or a rail or subway
+    /// station (one per station, however many platforms OSM maps).
+    /// </summary>
+    internal sealed class OsmTransitStop
+    {
+        public long Id { get; set; }
+        public OsmTransitMode Mode { get; set; }
+        public bool IsStation { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public float2 Position { get; set; }
+    }
+
+    /// <summary>
+    /// One direction of an OSM public transport line (a type=route relation), its stops in order. The directions of one
+    /// line share MasterId (its route_master relation, 0 when there is none).
+    /// </summary>
+    internal sealed class OsmTransitRoute
+    {
+        public long Id { get; set; }
+        public long MasterId { get; set; }
+        public OsmTransitMode Mode { get; set; }
+        public string Ref { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        // OSM colour tag as written (#RRGGBB or a CSS name); empty when not mapped.
+        public string Colour { get; set; } = string.Empty;
+        public string Operator { get; set; } = string.Empty;
+        public List<float2> Stops { get; } = new List<float2>();
+        // The ways the line runs along, in relation order (for following the mapped path between stops).
+        public List<long> WayIds { get; } = new List<long>();
     }
 
     /// <summary>The zone a piece of land implies. NoZone: land that must stay unzoned (schools, parks, rail).</summary>
@@ -269,6 +322,11 @@ namespace cs2_osm_importer
         WindTurbine,
         // A mapped university or college building: placed as a vanilla office on the campus (OsmImportSystem.Campus).
         CampusOffice,
+        // Transit depots OSM maps (OsmParser.Transit; the "Transit lines" option): lines get their vehicles from them.
+        BusDepot,
+        TramDepot,
+        // Light rail runs on subway track in game, so its maintenance facility is a subway yard.
+        SubwayYard,
     }
 
     internal enum OsmServiceGroup
@@ -278,6 +336,7 @@ namespace cs2_osm_importer
         FirePolice,
         AdminPost,
         Utilities,
+        Transit,
     }
 
     internal sealed class OsmServiceArea
@@ -288,6 +347,8 @@ namespace cs2_osm_importer
         // A site (amenity area: school grounds, hospital campus) the vanilla building must fit inside, or a building
         // footprint it must cover without covering the neighbouring buildings in Obstacles.
         public bool IsSite { get; set; }
+        // A search square around a spot (essential services), not mapped grounds: no road on it is the site's own.
+        public bool IsSearchSquare { get; set; }
         public List<float2> Ring { get; } = new List<float2>();
         public List<List<float2>> Obstacles { get; } = new List<List<float2>>();
     }

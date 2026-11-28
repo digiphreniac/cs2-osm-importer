@@ -240,7 +240,8 @@ namespace cs2_osm_importer
             }
             Mod.log.Info($"Essentials: about {total:F0} citizens of zoned housing; {_queuedEssentials} of {wants.Count} buildings placed " +
                          $"({string.Join(", ", counts.OrderBy(x => x.Key).Select(x => $"{x.Value} {x.Key}"))}); found no room for " +
-                         $"{(left.Count == 0 ? "none" : string.Join(", ", left.OrderBy(x => x.Key).Select(x => $"{x.Value} {x.Key}")))}.");
+                         $"{(left.Count == 0 ? "none" : string.Join(", ", left.OrderBy(x => x.Key).Select(x => $"{x.Value} {x.Key}")))}; " +
+                         $"{ctx.RemovedEdges} path and lot aisle edges and {ctx.RemovedObjects} lots, garages and park buildings under them removed.");
             return ctx;
         }
 
@@ -263,7 +264,7 @@ namespace cs2_osm_importer
                 // 5 m beyond the edge carried 72 "No Car Access" icons).
                 if (!OsmParser.InsidePlayableArea(c, EssentialRingHalfMeters + EssentialEdgeMarginMeters))
                     continue;
-                var area = new OsmServiceArea { Kind = rule, IsSite = true };
+                var area = new OsmServiceArea { Kind = rule, IsSite = true, IsSearchSquare = true };
                 area.Ring.Add(c + new float2(-EssentialRingHalfMeters, -EssentialRingHalfMeters));
                 area.Ring.Add(c + new float2(EssentialRingHalfMeters, -EssentialRingHalfMeters));
                 area.Ring.Add(c + new float2(EssentialRingHalfMeters, EssentialRingHalfMeters));
